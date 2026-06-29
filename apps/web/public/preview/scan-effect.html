@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>报告加载特效预览</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #FAFAF8;
+            min-height: 100vh;
+            font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+
+        .loader-container {
+            width: 100%;
+            max-width: 720px;
+            margin: 0 24px;
+            opacity: 0;
+            transform: translateY(16px);
+            animation: fadeInUp 600ms ease-out forwards;
+        }
+
+        @keyframes fadeInUp {
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        /* 文档卡片 */
+        .doc-card {
+            background: #FFFFFF;
+            border: 1px solid rgba(17, 24, 39, 0.08);
+            border-radius: 16px;
+            box-shadow: 0 10px 30px rgba(17, 24, 39, 0.08), 0 4px 12px rgba(17, 24, 39, 0.04);
+            overflow: hidden;
+        }
+
+        /* 卡片头部 */
+        .card-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 20px 24px;
+            border-bottom: 1px solid rgba(17, 24, 39, 0.05);
+        }
+
+        .header-left {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .pulse-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #2563EB;
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+            animation: dotPulse 2s ease-in-out infinite;
+        }
+
+        @keyframes dotPulse {
+            0%, 100% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(0.85); opacity: 0.7; }
+        }
+
+        .header-label {
+            font-size: 13px;
+            font-weight: 500;
+            color: #111827;
+            letter-spacing: 0.02em;
+        }
+
+        .header-file {
+            font-size: 12px;
+            color: #9CA3AF;
+        }
+
+        /* 卡片主体 */
+        .card-body {
+            padding: 24px;
+        }
+
+        /* 报告标题块 */
+        .title-block {
+            padding-bottom: 20px;
+            margin-bottom: 24px;
+            border-bottom: 1px solid rgba(17, 24, 39, 0.05);
+            opacity: 0;
+            animation: fadeIn 500ms ease-out 200ms forwards;
+        }
+
+        .title-skeleton {
+            height: 24px;
+            width: 60%;
+            border-radius: 6px;
+            background: #F3F4F6;
+            transition: all 600ms ease;
+        }
+
+        .title-skeleton.filled {
+            background: linear-gradient(90deg, #EFF6FF, #DBEAFE);
+            box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.1);
+        }
+
+        .subtitle-skeleton {
+            height: 12px;
+            width: 35%;
+            border-radius: 4px;
+            background: #F9FAFB;
+            margin-top: 10px;
+        }
+
+        /* 章节 */
+        .section {
+            margin-bottom: 20px;
+            opacity: 0;
+            transform: translateY(8px);
+        }
+
+        .section.visible {
+            animation: fadeInUp 400ms ease-out forwards;
+        }
+
+        @keyframes fadeIn {
+            to {
+                opacity: 1;
+            }
+        }
+
+        .section-header {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 12px;
+        }
+
+        .section-indicator {
+            width: 3px;
+            height: 16px;
+            border-radius: 2px;
+            background: #E5E7EB;
+            transition: all 400ms ease;
+        }
+
+        .section-indicator.filled {
+            background: #2563EB;
+        }
+
+        .section-label {
+            font-size: 13px;
+            font-weight: 500;
+            color: #D1D5DB;
+            transition: color 400ms ease;
+        }
+
+        .section-label.filled {
+            color: #111827;
+        }
+
+        .section-check {
+            margin-left: auto;
+            opacity: 0;
+            transform: scale(0.8);
+            transition: all 300ms ease;
+        }
+
+        .section-check.visible {
+            opacity: 1;
+            transform: scale(1);
+        }
+
+        .section-lines {
+            padding-left: 13px;
+        }
+
+        .skeleton-line {
+            height: 10px;
+            border-radius: 4px;
+            margin-bottom: 8px;
+            background: #F9FAFB;
+            transition: all 500ms ease;
+        }
+
+        .skeleton-line.filled {
+            background: #EFF6FF;
+        }
+
+
+
+        /* 说明面板 */
+        .info-panel {
+            position: fixed;
+            bottom: 24px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #FFFFFF;
+            border: 1px solid rgba(17, 24, 39, 0.08);
+            padding: 20px 28px;
+            border-radius: 12px;
+            box-shadow: 0 4px 12px rgba(17, 24, 39, 0.06);
+            color: #6B7280;
+            font-size: 13px;
+            text-align: center;
+            max-width: 480px;
+            z-index: 100;
+        }
+
+        .info-panel h3 {
+            color: #111827;
+            margin-bottom: 10px;
+            font-size: 15px;
+            font-weight: 600;
+        }
+
+        .info-panel p {
+            line-height: 1.7;
+            color: #9CA3AF;
+        }
+    </style>
+</head>
+<body>
+    <div class="loader-container">
+        <div class="doc-card">
+            <!-- 卡片头部 -->
+            <div class="card-header">
+                <div class="header-left">
+                    <div class="pulse-dot"></div>
+                    <span class="header-label">报告生成中</span>
+                </div>
+                <span class="header-file">report_20260629.docx</span>
+            </div>
+
+            <!-- 卡片主体 -->
+            <div class="card-body">
+                <!-- 标题块 -->
+                <div class="title-block">
+                    <div class="title-skeleton" id="titleSkeleton"></div>
+                    <div class="subtitle-skeleton"></div>
+                </div>
+
+                <!-- 章节列表 -->
+                <div id="sectionsContainer"></div>
+            </div>
+
+
+        </div>
+    </div>
+
+    <!-- 说明面板 -->
+    <div class="info-panel">
+        <h3>报告加载特效预览</h3>
+        <p>
+            设计风格：浅色主题 + 渐进式卡片出现<br>
+            配色方案：系统主题色 (#FAFAF8 底 / #2563EB 品牌蓝)<br>
+            动画效果：章节按序淡入，带勾选反馈
+        </p>
+    </div>
+
+    <script>
+        // 报告大纲章节
+        const SECTIONS = [
+            { label: "前言", lines: ["85%", "100%"], delay: 600 },
+            { label: "项目背景", lines: ["100%", "75%"], delay: 1200 },
+            { label: "项目开展情况", lines: ["90%", "100%", "80%"], delay: 1800 },
+            { label: "问卷说明", lines: ["100%", "85%"], delay: 2400 },
+            { label: "问卷结果分析", lines: ["100%", "90%", "85%", "100%", "75%"], delay: 3200 },
+            { label: "调研结果", lines: ["100%", "80%", "90%"], delay: 4000 },
+        ];
+
+        // 渲染章节
+        function renderSections() {
+            const container = document.getElementById('sectionsContainer');
+            container.innerHTML = SECTIONS.map((sec, i) => `
+                <div class="section" id="section-${i}">
+                    <div class="section-header">
+                        <div class="section-indicator" id="indicator-${i}"></div>
+                        <span class="section-label" id="label-${i}">${sec.label}</span>
+                        <div class="section-check" id="check-${i}">
+                            <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                                <path d="M3 7L6 10L11 4" stroke="#2563EB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                        </div>
+                    </div>
+                    <div class="section-lines">
+                        ${sec.lines.map((w, j) => `
+                            <div class="skeleton-line" id="line-${i}-${j}" style="width: ${w}"></div>
+                        `).join('')}
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        // 填充章节
+        function fillSection(index) {
+            const sec = SECTIONS[index];
+
+            // 显示章节
+            const section = document.getElementById(`section-${index}`);
+            section.classList.add('visible');
+
+            setTimeout(() => {
+                // 更新指示器
+                const indicator = document.getElementById(`indicator-${index}`);
+                indicator.classList.add('filled');
+
+                // 更新标签
+                const label = document.getElementById(`label-${index}`);
+                label.classList.add('filled');
+
+                // 显示勾选
+                const check = document.getElementById(`check-${index}`);
+                check.classList.add('visible');
+
+                // 填充内容行
+                sec.lines.forEach((_, j) => {
+                    setTimeout(() => {
+                        const line = document.getElementById(`line-${index}-${j}`);
+                        line.classList.add('filled');
+                    }, j * 120);
+                });
+
+            }, 200);
+        }
+
+        // 初始化
+        renderSections();
+
+        // 填充标题
+        setTimeout(() => {
+            document.getElementById('titleSkeleton').classList.add('filled');
+        }, 400);
+
+        // 按序填充章节
+        SECTIONS.forEach((sec, i) => {
+            setTimeout(() => fillSection(i), sec.delay);
+        });
+    </script>
+</body>
+</html>

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://baogaodashi/schemas/report_job_input.v1.json",
+  "title": "Report Job Input",
+  "description": "Bao Gao Da Shi report-job creation contract v1.",
+  "type": "object",
+  "required": [
+    "contract_version",
+    "theme_id",
+    "product_id",
+    "template_version_id",
+    "data_source_id",
+    "region",
+    "survey_period",
+    "key_issue_question_refs"
+  ],
+  "properties": {
+    "contract_version": { "const": "report-job-input-v1" },
+    "title": { "type": "string" },
+    "theme_id": { "type": "string", "minLength": 1 },
+    "product_id": { "type": "string", "minLength": 1 },
+    "template_version_id": { "type": "string", "minLength": 1 },
+    "data_source_id": { "type": "string", "minLength": 1 },
+    "region": { "type": "string", "minLength": 1 },
+    "survey_period": { "type": "string" },
+    "key_issue_question_refs": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^q\\d{2,}$" }
+    },
+    "service_unit": { "type": "string" },
+    "valid_count": { "type": "integer", "minimum": 0 },
+    "output_format": { "type": "string", "enum": ["docx"], "default": "docx" },
+    "remark": { "type": "string" }
+  }
+}

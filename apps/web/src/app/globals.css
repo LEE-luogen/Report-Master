@@ -1,0 +1,140 @@
+@import "tailwindcss";
+
+/* ─────────────────────────────────────────────────────────────────────────
+   报告大师 设计系统 token
+   - Canvas 暖白底 + Surface 白卡片
+   - Brand 蓝色（仅用于主行动）
+   - 边界 hairline，阴影仅浮层
+   - 中文字体：系统中文字体栈
+   - 英文 / 数字：保留 Geist（通过 --font-geist-sans 变量）
+   - 不再跟随系统深色模式，保持一致暖白
+   ───────────────────────────────────────────────────────────────────────── */
+:root {
+  /* 基础色 */
+  --canvas: #FAFAF8;
+  --surface: #FFFFFF;
+  --muted: #F3F4F6;
+  --muted-soft: #F9FAFB;
+
+  --ink: #111827;
+  --ink-2: #374151;
+  --ink-3: #6B7280;
+  --ink-4: #9CA3AF;
+  --ink-5: #D1D5DB;
+
+  /* 品牌色 */
+  --brand: #2563EB;
+  --brand-hover: #1D4ED8;
+  --brand-soft: #EFF6FF;
+  --brand-ring: rgba(37, 99, 235, 0.25);
+
+  /* 语义色 */
+  --success: #059669;
+  --success-soft: #ECFDF5;
+  --warning: #D97706;
+  --warning-soft: #FFFBEB;
+  --danger: #DC2626;
+  --danger-soft: #FEF2F2;
+  --info: #2563EB;
+  --info-soft: #EFF6FF;
+
+  /* 边界与阴影 */
+  --border: rgba(17, 24, 39, 0.08);
+  --border-strong: rgba(17, 24, 39, 0.15);
+  --border-soft: rgba(17, 24, 39, 0.05);
+  --shadow-overlay: 0 10px 30px rgba(17, 24, 39, 0.12), 0 4px 12px rgba(17, 24, 39, 0.06);
+
+  /* 圆角 */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 16px;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-muted: var(--muted);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-ink-4: var(--ink-4);
+  --color-ink-5: var(--ink-5);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-soft: var(--brand-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-border: var(--border);
+
+  /* 中文优先字体栈：中文使用系统中文字体；英文/数字回退到 Geist */
+  --font-sans:
+    var(--font-geist-sans),
+    -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Microsoft YaHei",
+    "Noto Sans SC",
+    "Segoe UI",
+    sans-serif;
+  --font-mono: var(--font-geist-mono), "SF Mono", "JetBrains Mono", ui-monospace, monospace;
+}
+
+html,
+body {
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+body {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 全局焦点环：所有可交互元素都有键盘可见焦点 */
+*:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+  border-radius: var(--radius-md);
+}
+
+/* 表单元素默认尺寸（≥44px 触控区域在 sm+ 已满足；移动单独保障） */
+button,
+[role="button"],
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+/* 触控目标在移动端 ≥44px */
+@media (max-width: 767px) {
+  button,
+  a[role="button"],
+  input[type="checkbox"],
+  input[type="radio"] {
+    min-height: 32px;
+  }
+  .touch-target,
+  .touch-target * {
+    min-height: 44px;
+  }
+}
+
+/* 尊重用户的动画偏好 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

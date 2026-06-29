@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { DraftSnapshotter, streamReportContentMarkdown } from "./stream";
+
+describe("DraftSnapshotter", () => {
+  it("flushes after exceeding the byte threshold", async () => {
+    const saved: Array<{ length: number; ts: number }> = [];
+    const snap = new DraftSnapshotter({
+      jobId: "j1",
+      flushIntervalMs: 1_000_000, // huge — only byte threshold can fire
+      flushThresholdBytes: 16,
+      persist: async (_jobId, content) => {
+        saved.push({ length: content.length, ts: Date.now() });
+        return `file:///tmp/${_jobId}.md`;
+      },
+    });
+    await snap.append("hello world ");
+    assert.equal(saved.length, 0);
+    await snap.append("once more text"); // > 16 bytes new
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].length, "hello world once more text".length);
+    assert.equal(snap.length, "hello world once more text".length);
+    assert.equal(snap.url, "file:///tmp/j1.md");
+  });
+
+  it("flushes after the time interval expires", async () => {
+    const saved: number[] = [];
+    const snap = new DraftSnapshotter({
+      jobId: "j2",
+      flushIntervalMs: 1,
+      flushThresholdBytes: 1_000_000,
+      persist: async (_jobId, content) => {
+        saved.push(content.length);
+        return `file:///tmp/${_jobId}.md`;
+      },
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    await snap.append("a");
+    assert.equal(saved.length, 1);
+  });
+
+  it("replaceFinal overwrites and flushes", async () => {
+    const saved: string[] = [];
+    const snap = new DraftSnapshotter({
+      jobId: "j3",
+      flushIntervalMs: 1_000_000,
+      flushThresholdBytes: 1_000_000,
+      persist: async (_jobId, content) => {
+        saved.push(content);
+        return "file:///tmp/x.md";
+      },
+    });
+    await snap.append("partial");
+    await snap.replaceFinal("final markdown");
+    assert.equal(snap.content, "final markdown");
+    assert.equal(saved.length, 1);
+    assert.equal(saved[saved.length - 1], "final markdown");
+  });
+});
+
+describe("streamReportContentMarkdown NDJSON parser", () => {
+  function buildResponse(lines: string[]): Response {
+    const body = lines.join("");
+    const stream = new ReadableStream({
+      start(controller) {
+        const enc = new TextEncoder();
+        controller.enqueue(enc.encode(body));
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "content-type": "application/x-ndjson" },
+    });
+  }
+
+  it("parses delta and completed events in order", async () => {
+    const lines = [
+      JSON.stringify({ type: "content.delta", offset: 0, text: "## 前言\n" }) + "\n",
+      JSON.stringify({ type: "content.delta", offset: 6, text: "本次调研\n" }) + "\n",
+      JSON.stringify({ type: "content.completed", content: "FINAL", length: 5 }) + "\n",
+    ];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async () => buildResponse(lines);
+    try {
+      const events = [];
+      for await (const ev of streamReportContentMarkdown("http://x", {
+        questionnaire: {},
+        product: "x",
+        region: "x",
+        survey_period: "x",
+      })) {
+        events.push(ev);
+      }
+      assert.equal(events.length, 3);
+      assert.equal(events[0].type, "delta");
+      assert.equal(events[2].type, "completed");
+      if (events[2].type === "completed") {
+        assert.equal(events[2].content, "FINAL");
+      }
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("throws ContentStreamError on error event", async () => {
+    const lines = [
+      JSON.stringify({ type: "content.delta", offset: 0, text: "x" }) + "\n",
+      JSON.stringify({
+        type: "error",
+        code: "MARKDOWN_GENERATION_FAILED",
+        message: "boom",
+      }) + "\n",
+    ];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async () => buildResponse(lines);
+    try {
+      await assert.rejects(async () => {
+        for await (const _ev of streamReportContentMarkdown("http://x", {
+          questionnaire: {},
+          product: "x",
+          region: "x",
+          survey_period: "x",
+        })) {
+          // consume
+        }
+      }, /boom/);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+});

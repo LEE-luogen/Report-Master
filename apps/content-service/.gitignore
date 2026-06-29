@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+*.bak.*
+
+# Local secrets — never commit
+.env
+.env.local
+.env.*.local

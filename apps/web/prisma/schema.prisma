@@ -1,0 +1,244 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TemplateStatus {
+  draft
+  published
+  archived
+}
+
+enum TemplateVersionStatus {
+  draft
+  published
+  archived
+}
+
+enum DataSourceStatus {
+  uploaded
+  parsing
+  parsed
+  failed
+}
+
+enum ReportJobStatus {
+  draft
+  queued
+  parsing
+  generating_content
+  content_failed
+  rendering_template
+  template_failed
+  validating
+  completed
+  failed
+  cancelled
+  review_required
+}
+
+enum ReportJobEventLevel {
+  info
+  warning
+  error
+}
+
+model User {
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique
+  role      String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  templates   Template[]   @relation("TemplateCreatedBy")
+  dataSources DataSource[] @relation("DataSourceCreatedBy")
+  reportJobs  ReportJob[]  @relation("ReportJobCreatedBy")
+
+  @@map("users")
+}
+
+model ReportTheme {
+  id              String   @id @default(cuid())
+  name            String
+  description     String?
+  dimensionSchema Json?    @map("dimension_schema")
+  status          String
+  productId       String?  @map("product_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  product             Product?    @relation("ProductThemes", fields: [productId], references: [id])
+  productsAsDefault   Product[]   @relation("ProductDefaultTheme")
+  reportJobs          ReportJob[]
+
+  @@map("report_themes")
+}
+
+model Product {
+  id             String   @id @default(cuid())
+  name           String
+  alias          String?
+  category       String?
+  defaultThemeId String?  @map("default_theme_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  defaultTheme ReportTheme? @relation("ProductDefaultTheme", fields: [defaultThemeId], references: [id])
+  themes        ReportTheme[] @relation("ProductThemes")
+  reportJobs    ReportJob[]
+
+  @@map("products")
+}
+
+model Template {
+  id               String               @id @default(cuid())
+  name             String
+  description      String?
+  status           TemplateStatus       @default(draft)
+  currentVersionId String?              @unique @map("current_version_id")
+  createdById      String               @map("created_by")
+  createdAt        DateTime             @default(now()) @map("created_at")
+  updatedAt        DateTime             @updatedAt @map("updated_at")
+
+  createdBy      User            @relation("TemplateCreatedBy", fields: [createdById], references: [id])
+  currentVersion TemplateVersion? @relation("TemplateCurrentVersion", fields: [currentVersionId], references: [id])
+  versions       TemplateVersion[]
+
+  @@map("templates")
+}
+
+model TemplateVersion {
+  id             String               @id @default(cuid())
+  templateId     String               @map("template_id")
+  version        Int
+  fileUrl        String               @map("file_url")
+  manifest       Json?
+  placeholderSchema Json?             @map("placeholder_schema")
+  preflightStatus String?             @map("preflight_status")
+  status         TemplateVersionStatus @default(draft)
+  createdAt      DateTime             @default(now()) @map("created_at")
+  publishedAt    DateTime?            @map("published_at")
+
+  template     Template     @relation(fields: [templateId], references: [id])
+  currentFor   Template?    @relation("TemplateCurrentVersion")
+  placeholders Placeholder[]
+  reportJobs   ReportJob[]
+
+  @@unique([templateId, version])
+  @@map("template_versions")
+}
+
+model Placeholder {
+  id               String   @id @default(cuid())
+  templateVersionId String  @map("template_version_id")
+  key              String
+  type             String
+  occurrences      Int      @default(1)
+  bindingPath      String?  @map("binding_path")
+  required         Boolean  @default(false)
+  renderRule       Json?    @map("render_rule")
+  fallbackPolicy   String   @default("fail") @map("fallback_policy")
+  exampleValue     Json?    @map("example_value")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  templateVersion TemplateVersion @relation(fields: [templateVersionId], references: [id])
+
+  @@unique([templateVersionId, key])
+  @@map("placeholders")
+}
+
+model DataSource {
+  id               String         @id @default(cuid())
+  originalFilename String         @map("original_filename")
+  fileUrl          String         @map("file_url")
+  parsedJsonUrl    String?        @map("parsed_json_url")
+  parseStatus      DataSourceStatus @default(uploaded) @map("parse_status")
+  questionCount    Int?           @map("question_count")
+  sampleSize       Int?           @map("sample_size")
+  createdById      String         @map("created_by")
+  createdAt        DateTime       @default(now()) @map("created_at")
+
+  createdBy User @relation("DataSourceCreatedBy", fields: [createdById], references: [id])
+  reportJobs ReportJob[]
+
+  @@map("data_sources")
+}
+
+model Artifact {
+  id          String   @id @default(cuid())
+  reportJobId String   @map("report_job_id")
+  kind        String
+  filename    String
+  url         String
+  mime        String
+  size        Int
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  reportJob ReportJob @relation(fields: [reportJobId], references: [id], onDelete: Cascade)
+
+  @@index([reportJobId, kind])
+  @@map("artifacts")
+}
+
+model ReportJob {
+  id                String          @id @default(cuid())
+  title             String
+  themeId           String          @map("theme_id")
+  productId         String          @map("product_id")
+  templateVersionId String          @map("template_version_id")
+  dataSourceId      String          @map("data_source_id")
+  region            String
+  surveyPeriod      String          @map("survey_period")
+  keyIssueQuestionRefs String[]     @map("key_issue_question_refs")
+  serviceUnit       String?         @map("service_unit")
+  validCount        Int?            @map("valid_count")
+  outputFormat      String          @map("output_format")
+  remark            String?
+  status            ReportJobStatus @default(draft)
+  contentJsonUrl    String?         @map("content_json_url")
+  outputDocxUrl     String?         @map("output_docx_url")
+  draftMarkdownUrl  String?         @map("draft_markdown_url")
+  diagnosticsUrl    String?         @map("diagnostics_url")
+  errorCode         String?         @map("error_code")
+  errorMessage      String?         @map("error_message")
+  createdById       String          @map("created_by")
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+  startedAt         DateTime?       @map("started_at")
+  completedAt       DateTime?       @map("completed_at")
+  failedAt          DateTime?       @map("failed_at")
+  timings           Json?           @map("timings")
+  deletedAt         DateTime?       @map("deleted_at")
+  deletedById       String?         @map("deleted_by_id")
+
+  theme           ReportTheme     @relation(fields: [themeId], references: [id])
+  product         Product         @relation(fields: [productId], references: [id])
+  templateVersion TemplateVersion @relation(fields: [templateVersionId], references: [id])
+  dataSource      DataSource      @relation(fields: [dataSourceId], references: [id])
+  createdBy       User            @relation("ReportJobCreatedBy", fields: [createdById], references: [id])
+  events          ReportJobEvent[]
+  artifacts       Artifact[]
+
+  @@map("report_jobs")
+}
+
+model ReportJobEvent {
+  id        String             @id @default(cuid())
+  reportJobId String           @map("report_job_id")
+  phase     String
+  level     ReportJobEventLevel
+  message   String
+  payload   Json?
+  createdAt DateTime           @default(now()) @map("created_at")
+
+  reportJob ReportJob @relation(fields: [reportJobId], references: [id], onDelete: Cascade)
+
+  @@index([reportJobId, createdAt])
+  @@map("report_job_events")
+}

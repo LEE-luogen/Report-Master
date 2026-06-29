@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://baogaodashi/schemas/template_placeholder.v1.json",
+  "title": "Template Placeholder Manifest",
+  "description": "Bao Gao Da Shi template-service contract v1.",
+  "type": "object",
+  "required": ["contract_version", "template_id", "template_version", "placeholders"],
+  "properties": {
+    "contract_version": { "const": "template-placeholder-v1" },
+    "template_id": { "type": "string", "minLength": 1 },
+    "template_version": { "type": "string", "minLength": 1 },
+    "content_schema_version": { "type": "string", "default": "content-v1" },
+    "placeholders": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "type", "occurrences"],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^\\{\\{(field|block|repeat|table|media)\\.[a-zA-Z0-9_.]+\\}\\}$"
+          },
+          "type": { "type": "string", "enum": ["field", "block", "repeat", "table", "media"] },
+          "occurrences": { "type": "integer", "minimum": 1 },
+          "binding_path": { "type": ["string", "null"] },
+          "required": { "type": "boolean", "default": true },
+          "render_rule": { "type": ["object", "null"] },
+          "fallback_policy": { "type": "string", "enum": ["fail", "empty", "default"], "default": "fail" },
+          "default_value": { "type": ["string", "number", "null"] },
+          "example_value": {},
+          "status": { "type": "string", "enum": ["unbound", "bound", "invalid"], "default": "unbound" }
+        }
+      }
+    },
+    "required_parts": { "type": "array", "items": { "type": "string" } },
+    "preflight": {
+      "type": "object",
+      "required": ["status", "errors"],
+      "properties": {
+        "status": { "type": "string", "enum": ["passed", "failed"] },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["code", "message"],
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" },
+              "placeholder_key": { "type": "string" }
+            }
+          }
+        },
+        "warnings": { "type": "array" }
+      }
+    }
+  }
+}
