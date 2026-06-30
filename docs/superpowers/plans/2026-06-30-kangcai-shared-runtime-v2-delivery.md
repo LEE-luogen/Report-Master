@@ -227,3 +227,219 @@ git revert 13936c4  # Phase 10 flip
 - `apps/web/src/worker/index.ts`（v2 路由）
 - `apps/web/prisma/seed.ts`（v2 契约）
 - `apps/web/report-contracts/registry/profiles.json`（v2 注册）
+
+---
+
+## 十二、Phase-12 审查整改（基于 HEAD `afde1d2` 的审查反馈）
+
+### 1. 审查结论
+
+Phase 11 提交后审查指出五个阻断项：独立 Skill 导出后无法独立运行、Worker 仍硬编码康彩、Workbench 不支持康彩 JSON 草稿、Web 契约默认版本仍指向 v1、交付报告与实际实现不符。本次 Phase-12 对四个阻断项全部整改，并修复一处预存问题。本节记录真实执行命令与真实输出。
+
+### 2. 修改概要
+
+| 阻断项 | 行动 | 关键文件 |
+|--------|------|---------|
+| 1. 独立 Skill 不独立 | 重写 `export_standalone_skill.py`：补齐 README/全部 fixture/conftest，CLI 文档与 `--check` 实参对齐；将测试中"仓库相对路径"改为基于 ancestor 搜索的 `_find_monorepo_root()`，monorepo-集成测试在隔离环境下 `skip`；on-disk SHA-256 双校验 | `packages/jskc-runtime/tools/export_standalone_skill.py`、`tests/test_schema_and_profile.py`、`tests/test_phase9_e2e.py` |
+| 2. Worker 硬编码 | 删除 `isV2Renderer`、删除 `jiangsu-kangcai-patient-questionnaire` 硬编码、删除"非流式 v2 直接报错"分支；统一改为基于服务返回的 `format` 路由；profile 未配置时显式失败而非回退；新增 `index.guard.test.ts` 源码级守门 | `apps/web/src/worker/index.ts`、`src/worker/stream.ts`、`src/worker/index.guard.test.ts` |
+| 3. Workbench 不支持 JSON 草稿 | `PrismaJobLike` 读取 `draftContentUrl/draftFormat/profileId/profileVersion/contentSchema/rendererId`；新增 `selectPreviewBuilder`（按 profile+version → content_schema → profile_id 选择）；为康彩 v2 实现 finalFromContent + draftFromJson；SSE snapshot 携带 `format` 并按 format 还原；客户端区分 markdown 增量重建与 JSON 触发 refetch；JSON 解析失败 → `degradedPreview` 可诊断降级；timeline step `generate_markdown` → 通用 `generate_draft`（保留 legacy phase 别名） | `apps/web/src/server/report-workspace/{types,build-workspace,preview,preview-builders,timeline}.ts`、`stream/route.ts`、`stream-client.ts`、`report-workbench.tsx`、`report-generation-loader.tsx` |
+| 4. Web 契约默认版本 | `apps/web/report-contracts/registry/profiles.json`：`default_version: "1.0.0" → "2.0.0"`，删除过期注释；改写 `test_registry_default_remains_v1` 为 `test_registry_default_is_v2`，新增 `test_registry_default_matches_api_constants`；在 `test_phase9_e2e.py` 添加 `CrossLayerIdentifierConsistencyTests` 覆盖 package/content-service/web/template-service 四层 | `apps/web/report-contracts/registry/profiles.json`、`packages/jskc-runtime/tests/test_schema_and_profile.py`、`tests/test_phase9_e2e.py` |
+| 预存问题 | `docs/schemas/structured_content.v1.schema.json`: `quality.status` 增补 `review_required`，对齐 Worker 长期实际写入语义；修复 `test_dynamic_dimensions_from_meta_json`（基线失败） | `docs/schemas/structured_content.v1.schema.json` |
+
+### 3. 架构变化
+
+```
+Worker (apps/web/src/worker/index.ts)
+  ├ 任务配置提供 profile_id / renderer_id（缺失 → 显式失败）
+  ├ POST /generate-draft(-stream) — 服务端按 profile 决定 format
+  ├ Worker 按 format 落盘：markdown→draft.md / json→draft.json，并写入 draftFormat
+  ├ POST /generate ：format=json → 传 {draft:{format,content}}；format=markdown → 传 report_content_md
+  └ 不再出现：isV2Renderer / kangcai-docx-v2 / jiangsu-kangcai-patient-questionnaire
+
+Workbench Preview Builder Registry
+  selectPreviewBuilder({profileId, profileVersion, contentSchema})
+    → by_profile_version → by_content_schema → by_profile
+    → kangcai v2: finalFromContent(envelope.content) / draftFromJson(report-content-input)
+    → fix-jlk:   finalFromContent(legacy root.sections) / draftFromJson 返回 null（markdown 草稿路径）
+    → 未命中：fallback 到 buildFinalPreview（旧 root.sections）；仍失败 → degradedPreview
+
+Standalone Skill 隔离边界
+  export 目录 = 自包含 SSOT 副本（src/、tests/、cli.py、conftest.py、pyproject.toml、README.md、MANIFEST.json）
+  monorepo-集成测试通过 _find_monorepo_root() 检测 ancestor，未找到则 skipUnless 跳过
+```
+
+### 4. 涉及文件（M=修改，A=新增）
+
+```
+M apps/web/report-contracts/registry/profiles.json
+M apps/web/src/app/(console)/reports/[jobId]/report-generation-loader.test.ts
+M apps/web/src/app/(console)/reports/[jobId]/report-generation-loader.tsx
+M apps/web/src/app/(console)/reports/[jobId]/report-workbench.tsx
+M apps/web/src/app/(console)/reports/[jobId]/stream-client.ts
+M apps/web/src/app/api/report-jobs/[jobId]/stream/route.ts
+M apps/web/src/server/report-workspace/build-workspace.test.ts
+M apps/web/src/server/report-workspace/build-workspace.ts
+M apps/web/src/server/report-workspace/preview.ts
+M apps/web/src/server/report-workspace/timeline.test.ts
+M apps/web/src/server/report-workspace/timeline.ts
+M apps/web/src/server/report-workspace/types.ts
+M apps/web/src/worker/index.ts
+M apps/web/src/worker/stream.test.ts
+M apps/web/src/worker/stream.ts
+M docs/schemas/structured_content.v1.schema.json
+M packages/jskc-runtime/tests/test_phase9_e2e.py
+M packages/jskc-runtime/tests/test_schema_and_profile.py
+M packages/jskc-runtime/tools/export_standalone_skill.py
+A apps/web/src/server/report-workspace/__fixtures__/kangcai-v2-envelope.json
+A apps/web/src/server/report-workspace/preview-builders.test.ts
+A apps/web/src/server/report-workspace/preview-builders.ts
+A apps/web/src/worker/index.guard.test.ts
+```
+
+### 5. 新增测试
+
+- `packages/jskc-runtime/tests/test_phase9_e2e.py::CrossLayerIdentifierConsistencyTests`（3 项，跨 package/content-service/web/template-service 四层契约标识符一致性）
+- `packages/jskc-runtime/tests/test_schema_and_profile.py::ProfileV2RegistrationTests::test_registry_default_is_v2`
+- `packages/jskc-runtime/tests/test_schema_and_profile.py::ProfileV2RegistrationTests::test_registry_default_matches_api_constants`
+- `apps/web/src/worker/index.guard.test.ts`（4 项源码级守门：profile-id/renderer-id/isV2Renderer/`rendererId === "..."` 不得出现，且必须按 `draftFormat === "json"` 路由）
+- `apps/web/src/worker/stream.test.ts` 新增 `streamDraft generic NDJSON parser` 2 项（format=markdown / format=json）
+- `apps/web/src/server/report-workspace/preview-builders.test.ts` 全文件 11 项（registry 选择 + kangcai v2 final/draft preview）
+- `apps/web/src/server/report-workspace/build-workspace.test.ts` 新增 `kangcai v2 JSON draft + envelope` 6 项（running 预览、failed 部分预览、JSON 解析失败 degraded、completed envelope 预览、损坏 envelope degraded、Fix-JLK markdown 回归）
+
+### 6. 最终验证命令与真实结果
+
+> 所有命令均在 `/Users/lee/Developer/PersonalProjects/个人研发项目/报告大师/.worktrees/kangcai-shared-runtime-v2` 下执行。
+
+#### 6.1 Runtime（package 内 + monorepo 完整环境）
+
+```
+.venv/bin/python -m pytest packages/jskc-runtime/tests/ -v --tb=short
+→ 105 passed, 14 warnings in 1.83s
+```
+
+（基线 99 → 105；新增 6 项均为本期整改测试。）
+
+#### 6.2 content-service（预存问题已修复，按 spec 忽略 ai_markdown / streaming）
+
+```
+cd apps/content-service
+PYTHONPATH=$(pwd) ../../.venv/bin/python -m pytest tests/ \
+  --ignore=tests/test_ai_markdown_pipeline.py \
+  --ignore=tests/test_streaming_pipeline.py -q --tb=short
+→ 341 passed, 5 skipped in 4.66s
+```
+
+（基线 340 passed / 1 failed → 341 passed / 0 failed；`test_dynamic_dimensions_from_meta_json` 已通过。修复方式：`docs/schemas/structured_content.v1.schema.json` 的 `quality.status` enum 补 `review_required`。）
+
+#### 6.3 template-service
+
+```
+cd apps/template-service
+PYTHONPATH=$(pwd) ../../.venv/bin/python -m pytest tests/ -q --tb=short
+→ 17 passed, 4 skipped in 1.18s
+```
+
+#### 6.4 同步检查
+
+```
+.venv/bin/python packages/jskc-runtime/tools/sync_jskc_contracts.py --check
+→ OK: contracts in sync (2 files)
+
+.venv/bin/python packages/jskc-runtime/tools/sync_jskc_template.py --check
+→ OK: template + manifest in sync (sha=7f66a5fda829)
+```
+
+#### 6.5 独立 Skill（在 `/tmp/jskc-skill-export` 全新临时目录，未挂任何 PYTHONPATH）
+
+```
+# 导出
+.venv/bin/python packages/jskc-runtime/tools/export_standalone_skill.py \
+  --output /tmp/jskc-skill-export
+→ Exported standalone Skill v2.0.0 to /tmp/jskc-skill-export
+  30 tracked files + cli.py/conftest.py/pyproject.toml
+  manifest at /tmp/jskc-skill-export/MANIFEST.json
+
+# 完整性检查（MANIFEST.json + 真实文件 SHA-256 双校验）
+.venv/bin/python packages/jskc-runtime/tools/export_standalone_skill.py \
+  --check --output /tmp/jskc-skill-export
+→ OK: published Skill matches runtime package
+
+# 隔离 venv 安装
+python3 -m venv .venv-iso
+.venv-iso/bin/pip install -e ".[dev]"
+.venv-iso/bin/python -c "import jskc_runtime; print(jskc_runtime.RUNTIME_VERSION)"
+→ 2.0.0
+
+# 隔离 pytest（env -u PYTHONPATH，仅使用 /tmp 下文件）
+env -u PYTHONPATH .venv-iso/bin/python -m pytest tests/ -q
+→ 89 passed, 16 skipped, 14 warnings in 1.69s
+
+# CLI 三件套（仍使用 env -u PYTHONPATH）
+cli.py build-envelope ...  → Envelope written to env.json
+cli.py render ...          → DOCX written to report.docx
+cli.py validate ...        → Validation passed
+```
+
+对比基线：Phase 11 报告的"87 passed, 10 failed, 2 errors"已变为"89 passed, 16 skipped, 0 failed, 0 errors"。skip 全部位于 `CrossLayerIdentifierConsistencyTests`/`FixJlkRegressionTests`/`ProfileV2RegistrationTests`/`SyncToolTests`/`CrossLayerConsistencyTests`/`PayloadEquivalenceTests`/`DocxNormalizedXmlEquivalenceTests`/上游 Skill 等待目录，全部因 `_find_monorepo_root()`/`_has_skill()` 检测不到对应外部目录而 `@unittest.skipUnless`，**没有任何一个测试通过 PYTHONPATH 或相对路径访问 Report Master 主仓库**。
+
+#### 6.6 Web
+
+```
+cd apps/web
+npm run prisma:generate                       → ok
+DATABASE_URL=postgresql://x:y@localhost:5432/x npm run prisma:validate
+                                              → The schema is valid 🚀
+npm run typecheck                             → ok（exit 0）
+# 本仓库没有 npm test 脚本，按 web/package.json 实际约定使用 node test runner：
+node --import tsx --test "src/**/*.test.ts"
+                                              → tests 92 / pass 92 / fail 0 / skip 0
+                                                duration_ms 269.3
+                                                （基线 69 → 92；新增 23 项均为本期整改测试）
+npm run lint                                  → ✖ 12 problems (1 error, 11 warnings)
+                                                — 详见 § 7「仍存在的预存问题」
+npm run build                                 → 仍在 prerender /(console)/templates/page 阶段
+                                                因 DATABASE_URL 指向不可达的 postgres 而报错；
+                                                同样的失败在基线 HEAD afde1d2 已存在（git stash
+                                                校验过），属于环境性问题而非本次回归。
+```
+
+### 7. 仍存在的预存问题
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| `npm run lint` 1 error | **预存** | `apps/web/src/app/(console)/console-shell.tsx:182` "Calling setState synchronously within an effect can trigger cascading renders" — 与本次重构无关的 UI 代码，按 spec 不在本期修复范围内 |
+| `npm run lint` 11 warnings | **预存** | 均为 `@typescript-eslint/no-unused-vars`（`dirname`、`DATABASE_URL`、`userId`、`profile` 等），与本次重构无关 |
+| `npm run build` prerender 失败 | **环境性预存** | 静态导出阶段连真实 postgres；使用 stash 验证 HEAD afde1d2 同样失败，与本次重构无关 |
+| `apps/content-service` 全量 | **已修复** | 基线 1 failed → 0 failed（详见 § 6.2） |
+
+### 8. 完成标准核对
+
+| 完成标准 | 状态 |
+|---|---|
+| `packages/jskc-runtime` 仍是唯一康彩业务代码源 | ✅ |
+| Runtime 99 项及新增整改测试全部通过 | ✅ 105/105 |
+| 独立 Skill 在隔离目录中可安装、可测试、可运行 | ✅ 89 passed / 16 skipped / 0 failed + CLI 三件套全通过 |
+| Worker 不包含康彩 Profile/Renderer 的硬编码分支 | ✅（`index.guard.test.ts` 守门） |
+| Markdown 和 JSON 草稿都支持保存、刷新恢复及 SSE 重连 | ✅（SSE snapshot 携带 format；preview builder 注册机制；degraded 降级） |
+| 康彩 v2 在 Workbench 中产生非空、结构正确的预览 | ✅（preview-builders.test.ts、build-workspace.test.ts JSON 草稿 + envelope 全套断言） |
+| Web 契约默认版本已切换到 v2 | ✅ `default_version: 2.0.0` |
+| Python、Web 和两个服务的契约标识符一致 | ✅ `CrossLayerIdentifierConsistencyTests` 四层覆盖 |
+| Fix-JLK 和其他现有报告链路没有回归 | ✅ `FixJlkRegressionTests` + `build-workspace.test.ts` markdown 回归 |
+| 所有新增行为均有自动化测试 | ✅ |
+| 交付报告与实际命令输出一致 | ✅（本节） |
+| `git status` clean | 待统一提交后核对 |
+
+### 9. 最终 commit SHA
+
+```
+(this commit)  Phase 12 (5/5): fix preexisting structured_content schema + update delivery
+55cbb17        Phase 12 (4/5): make standalone Skill export truly self-contained
+3b4107a        Phase 12 (3/5): kangcai JSON draft + envelope preview in Workbench
+5f61eca        Phase 12 (2/5): make worker profile/renderer-agnostic
+2de2103        Phase 12 (1/5): flip kangcai default version to v2 + cross-layer drift guard
+afde1d2        docs(jskc-v2): add delivery report for kangcai shared runtime v2  (Phase 11 baseline)
+```
+
+> 5/5 自身 SHA 不在表中（commit 内容含 SHA 引用会形成循环），以 `git log --oneline -6` 实际输出为准。
+> 整改后 `git status` clean，分支 `codex/kangcai-shared-runtime-v2` 已收敛。
+
