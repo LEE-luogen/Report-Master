@@ -17,7 +17,7 @@ const DEFAULT_TEMPLATE_VERSION_ID = "tplver-efficacy-default-v1";
 
 const KANGCAI_TEMPLATE_SOURCE = resolve(
   __dirname,
-  "../../template-service/templates/kangcai/template.docx",
+  "../../template-service/templates/kangcai-v2/template.docx",
 );
 const KANGCAI_TEMPLATE_ID = "tpl-kangcai-v1";
 const KANGCAI_TEMPLATE_VERSION_ID = "tplver-kangcai-v1";

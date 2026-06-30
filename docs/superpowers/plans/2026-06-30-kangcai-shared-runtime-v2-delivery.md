@@ -241,6 +241,12 @@ Phase 12 首轮复审又发现两个边界缺陷：通用流解析器读取了 d
 独立 Skill 的 Manifest 未覆盖生成的 `cli.py`、`conftest.py`、
 `pyproject.toml`。Phase 13 已修复这两项，并增加可复现的回归测试和篡改验证。
 
+首次真实运行复核发现，服务进程仍从旧主目录 `586bb5f` 启动，且
+`prisma/seed.ts` 继续引用已删除的 `templates/kangcai/template.docx`，导致
+Kangcai seed 被静默跳过、数据库模板版本持续保存 v1 契约。Phase 14 已将
+主运行目录快进到 `46332e8`，修正 seed 资产为 `kangcai-v2/template.docx`，
+应用数据库迁移并执行幂等 seed。数据库现已确认使用 profile/schema/renderer v2。
+
 ### 2. 修改概要
 
 | 阻断项 | 行动 | 关键文件 |
@@ -309,6 +315,7 @@ A apps/web/src/worker/index.guard.test.ts
 - `apps/web/src/worker/index.guard.test.ts`（4 项源码级守门：profile-id/renderer-id/isV2Renderer/`rendererId === "..."` 不得出现，且必须按 `draftFormat === "json"` 路由）
 - `apps/web/src/worker/stream.test.ts` 的 `streamDraft generic NDJSON parser` 2 项同时断言 delta 与 completed 的 format（markdown/json），防止流式首包丢失 discriminator
 - `packages/jskc-runtime/tests/test_export_standalone.py` 新增 2 项：生成脚手架必须进入 Manifest；篡改脚手架必须失败；必需源文件缺失必须中止导出
+- `apps/web/src/server/report-profiles/seed-assets.guard.test.ts` 新增 1 项：seed 必须引用实际存在的 Kangcai v2 模板，禁止回退到已删除的 v1 路径
 - `apps/web/src/server/report-workspace/preview-builders.test.ts` 全文件 11 项（registry 选择 + kangcai v2 final/draft preview）
 - `apps/web/src/server/report-workspace/build-workspace.test.ts` 新增 `kangcai v2 JSON draft + envelope` 6 项（running 预览、failed 部分预览、JSON 解析失败 degraded、completed envelope 预览、损坏 envelope degraded、Fix-JLK markdown 回归）
 
@@ -401,9 +408,9 @@ DATABASE_URL=postgresql://x:y@localhost:5432/x npm run prisma:validate
 npm run typecheck                             → ok（exit 0）
 # 本仓库没有 npm test 脚本，按 web/package.json 实际约定使用 node test runner：
 node --import tsx --test "src/**/*.test.ts"
-                                              → tests 92 / pass 92 / fail 0 / skip 0
+                                              → tests 93 / pass 93 / fail 0 / skip 0
                                                 duration_ms 269.3
-                                                （基线 69 → 92；新增 23 项均为本期整改测试）
+                                                （基线 69 → 93；新增 24 项均为整改测试）
 npm run lint                                  → ✖ 12 problems (1 error, 11 warnings)
                                                 — 详见 § 7「仍存在的预存问题」
 npm run build                                 → 仍在 prerender /(console)/templates/page 阶段
@@ -441,6 +448,7 @@ npm run build                                 → 仍在 prerender /(console)/te
 ### 9. 最终 commit SHA
 
 ```
+(this commit)  Phase 14: activate v2 seed asset and runtime deployment
 (this commit)  Phase 13: preserve streaming draft format and harden Skill manifest
 (this commit)  Phase 12 (5/5): fix preexisting structured_content schema + update delivery
 55cbb17        Phase 12 (4/5): make standalone Skill export truly self-contained
@@ -450,5 +458,5 @@ npm run build                                 → 仍在 prerender /(console)/te
 afde1d2        docs(jskc-v2): add delivery report for kangcai shared runtime v2  (Phase 11 baseline)
 ```
 
-> Phase 13 与 Phase 12 5/5 自身 SHA 不在表中（commit 内容含 SHA 引用会形成循环），以 `git log --oneline` 实际输出为准。
+> Phase 14、Phase 13 与 Phase 12 5/5 自身 SHA 不在表中（commit 内容含 SHA 引用会形成循环），以 `git log --oneline` 实际输出为准。
 > 整改后 `git status` clean，分支 `codex/kangcai-shared-runtime-v2` 已收敛。
