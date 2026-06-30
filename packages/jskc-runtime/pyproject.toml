@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jskc-runtime"
+version = "2.0.0"
+description = "Jiangsu Kangcai shared runtime for the 报告大师 platform. SSOT for theme matching, question binding, content preflight, payload build, OOXML rendering and final DOCX validation."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary" }
+authors = [{ name = "报告大师 Team" }]
+dependencies = [
+    "openpyxl>=3.1",
+    "python-docx>=1.1",
+    "jsonschema>=4.20",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.4"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"jskc_runtime" = [
+    "data/*.json",
+    "schemas/*.json",
+    "assets/*.docx",
+    "assets/*.json",
+]

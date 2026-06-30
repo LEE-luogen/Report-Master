@@ -18,6 +18,9 @@ __pycache__/
 *.pyc
 *.pyo
 *.egg-info/
+.venv/
+venv/
+.pytest_cache/
 
 # env files (sensitive)
 .env

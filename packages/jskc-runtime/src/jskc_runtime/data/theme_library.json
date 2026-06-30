@@ -1,0 +1,1289 @@
+{
+  "$schema_version": "1.0.0",
+  "source_workbook": "【江苏康彩模板】固定主题-维度-分析表.xlsx",
+  "source_sha256": "6cf972ffdd3c3b4ca8a0f382537f794001658137d8abdeab833ae5cd9cde75ae",
+  "source_sheet": "Sheet1",
+  "source_range": "A1:G83",
+  "theme_count": 7,
+  "question_total": 82,
+  "service_provider_default": "江苏康彩生物科技有限公司",
+  "themes": [
+    {
+      "theme": "厄贝沙坦氢氯噻嗪片产品满意度调研 （患者版）",
+      "theme_raw": "厄贝沙坦氢氯噻嗪片产品满意度调研 （患者版）",
+      "brand": "欣宝维乐",
+      "product": "厄贝沙坦氢氯噻嗪片",
+      "dimensions": [
+        {
+          "dimension_id": "（一）",
+          "dimension_name": "疗效表现分析",
+          "question_refs": [
+            "q01",
+            "q02",
+            "q03"
+          ]
+        },
+        {
+          "dimension_id": "（二）",
+          "dimension_name": "安全耐受性分析",
+          "question_refs": [
+            "q04"
+          ]
+        },
+        {
+          "dimension_id": "（三）",
+          "dimension_name": "用药便捷与基础体验分析",
+          "question_refs": [
+            "q05",
+            "q06",
+            "q07",
+            "q08"
+          ]
+        },
+        {
+          "dimension_id": "（四）",
+          "dimension_name": "经济与购药体验分析",
+          "question_refs": [
+            "q09",
+            "q10"
+          ]
+        },
+        {
+          "dimension_id": "（五）",
+          "dimension_name": "生活质量改善分析",
+          "question_refs": [
+            "q11"
+          ]
+        },
+        {
+          "dimension_id": "（六）",
+          "dimension_name": "品牌认可度分析",
+          "question_refs": [
+            "q12"
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "source_question_number": 1,
+          "question_ref": "q01",
+          "display_number": 1,
+          "question_text": "您对厄贝沙坦氢氯噻嗪片的起效速度满意度如何？",
+          "dimension_id": "（一）",
+          "dimension_name": "疗效表现分析",
+          "analysis_title": "药品起效速度（题目1）",
+          "excel_row": 2,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 2,
+          "question_ref": "q02",
+          "display_number": 2,
+          "question_text": "您对厄贝沙坦氢氯噻嗪片服用后血压的稳定性满意度如何？",
+          "dimension_id": "（一）",
+          "dimension_name": "疗效表现分析",
+          "analysis_title": "服药后血压稳定性（题目2）",
+          "excel_row": 3,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 11,
+          "question_ref": "q03",
+          "display_number": 3,
+          "question_text": "您对厄贝沙坦氢氯噻嗪片长期服用（如3个月以上）的疗效稳定性满意度如何？",
+          "dimension_id": "（一）",
+          "dimension_name": "疗效表现分析",
+          "analysis_title": "长期服药疗效稳定性（题目11）",
+          "excel_row": 4,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 3,
+          "question_ref": "q04",
+          "display_number": 4,
+          "question_text": "您对厄贝沙坦氢氯噻嗪片的安全性满意度如何？",
+          "dimension_id": "（二）",
+          "dimension_name": "安全耐受性分析",
+          "analysis_title": "用药安全性及不良反应（题目3）",
+          "excel_row": 5,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 4,
+          "question_ref": "q05",
+          "display_number": 5,
+          "question_text": "您对厄贝沙坦氢氯噻嗪片的服药频率满意度如何？",
+          "dimension_id": "（三）",
+          "dimension_name": "用药便捷与基础体验分析",
+          "analysis_title": "服药频率满意度（题目4）",
+          "excel_row": 6,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 7,
+          "question_ref": "q06",
+          "display_number": 6,
+          "question_text": "您对厄贝沙坦氢氯噻嗪片说明书中“用法用量”描述的清晰度满意度如何？",
+          "dimension_id": "（三）",
+          "dimension_name": "用药便捷与基础体验分析",
+          "analysis_title": "药品说明清晰度（题目7）",
+          "excel_row": 7,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 10,
+          "question_ref": "q07",
+          "display_number": 7,
+          "question_text": "您对厄贝沙坦氢氯噻嗪片的药品外观（如药片颜色、形状）满意度如何？",
+          "dimension_id": "（三）",
+          "dimension_name": "用药便捷与基础体验分析",
+          "analysis_title": "药品外观辨识度（题目10）",
+          "excel_row": 8,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 12,
+          "question_ref": "q08",
+          "display_number": 8,
+          "question_text": "您对厄贝沙坦氢氯噻嗪片的药品有效期（如保质期时长）满意度如何？",
+          "dimension_id": "（三）",
+          "dimension_name": "用药便捷与基础体验分析",
+          "analysis_title": "药品有效期满意度（题目12）",
+          "excel_row": 9,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 5,
+          "question_ref": "q09",
+          "display_number": 9,
+          "question_text": "您对厄贝沙坦氢氯噻嗪片的价格满意度如何？",
+          "dimension_id": "（四）",
+          "dimension_name": "经济与购药体验分析",
+          "analysis_title": "药品价格及长期用药经济负担（题目5）",
+          "excel_row": 10,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 6,
+          "question_ref": "q10",
+          "display_number": 10,
+          "question_text": "您对购买厄贝沙坦氢氯噻嗪片的渠道便利性（如药店距离、线上购买）满意度如何？",
+          "dimension_id": "（四）",
+          "dimension_name": "经济与购药体验分析",
+          "analysis_title": "药品购买渠道便利性（题目6）",
+          "excel_row": 11,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 8,
+          "question_ref": "q11",
+          "display_number": 11,
+          "question_text": "您对厄贝沙坦氢氯噻嗪片服用后生活质量（如睡眠、活动能力）改善效果的满意度如何？",
+          "dimension_id": "（五）",
+          "dimension_name": "生活质量改善分析",
+          "analysis_title": "用药后整体生活质量改善效果（题目8）",
+          "excel_row": 12,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 9,
+          "question_ref": "q12",
+          "display_number": 12,
+          "question_text": "您对厄贝沙坦氢氯噻嗪片的品牌信任度满意度如何？",
+          "dimension_id": "（六）",
+          "dimension_name": "品牌认可度分析",
+          "analysis_title": "品牌信任度（题目9）",
+          "excel_row": 13,
+          "question_type": "single"
+        }
+      ]
+    },
+    {
+      "theme": "厄贝沙坦氢氯噻嗪片-品牌知名度调研-患者",
+      "theme_raw": "厄贝沙坦氢氯噻嗪片-品牌知名度调研-患者",
+      "brand": "欣宝维乐",
+      "product": "厄贝沙坦氢氯噻嗪片",
+      "dimensions": [
+        {
+          "dimension_id": "（一）",
+          "dimension_name": "品牌初始认知途径",
+          "question_refs": [
+            "q01",
+            "q02"
+          ]
+        },
+        {
+          "dimension_id": "（二）",
+          "dimension_name": "媒介宣传触达",
+          "question_refs": [
+            "q03",
+            "q04",
+            "q05",
+            "q06"
+          ]
+        },
+        {
+          "dimension_id": "（三）",
+          "dimension_name": "品牌信息认知",
+          "question_refs": [
+            "q07",
+            "q08"
+          ]
+        },
+        {
+          "dimension_id": "（四）",
+          "dimension_name": "品牌形象记忆",
+          "question_refs": [
+            "q09",
+            "q10"
+          ]
+        },
+        {
+          "dimension_id": "（五）",
+          "dimension_name": "购买决策行为",
+          "question_refs": [
+            "q11"
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "source_question_number": 1,
+          "question_ref": "q01",
+          "display_number": 1,
+          "question_text": "您最初是通过什么途径了解到厄贝沙坦氢氯噻嗪片的品牌信息？",
+          "dimension_id": "（一）",
+          "dimension_name": "品牌初始认知途径",
+          "analysis_title": "了解品牌初始途径（题目1）",
+          "excel_row": 14,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 3,
+          "question_ref": "q02",
+          "display_number": 2,
+          "question_text": "您是否从身边服用过厄贝沙坦氢氯噻嗪片的人那里听过品牌推荐？",
+          "dimension_id": "（一）",
+          "dimension_name": "品牌初始认知途径",
+          "analysis_title": "人际品牌推荐情况（题目3）",
+          "excel_row": 15,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 2,
+          "question_ref": "q03",
+          "display_number": 3,
+          "question_text": "您是否在药店看到过厄贝沙坦氢氯噻嗪片的不同品牌陈列？",
+          "dimension_id": "（二）",
+          "dimension_name": "媒介宣传触达",
+          "analysis_title": "药店品牌陈列情况（题目2）",
+          "excel_row": 16,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 4,
+          "question_ref": "q04",
+          "display_number": 4,
+          "question_text": "您是否在健康科普内容中看到过厄贝沙坦氢氯噻嗪片的品牌介绍？",
+          "dimension_id": "（二）",
+          "dimension_name": "媒介宣传触达",
+          "analysis_title": "科普内容品牌介绍（题目4）",
+          "excel_row": 17,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 8,
+          "question_ref": "q05",
+          "display_number": 5,
+          "question_text": "您是否在社交媒体上看到过厄贝沙坦氢氯噻嗪片的品牌相关内容？",
+          "dimension_id": "（二）",
+          "dimension_name": "媒介宣传触达",
+          "analysis_title": "社交媒体品牌内容（题目8）",
+          "excel_row": 18,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 10,
+          "question_ref": "q06",
+          "display_number": 6,
+          "question_text": "您是否在药品宣传材料中接触过厄贝沙坦氢氯噻嗪片的品牌信息？",
+          "dimension_id": "（二）",
+          "dimension_name": "媒介宣传触达",
+          "analysis_title": "宣传材料品牌接触（题目10）",
+          "excel_row": 19,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 5,
+          "question_ref": "q07",
+          "display_number": 7,
+          "question_text": "你知道厄贝沙坦氢氯噻嗪片有几个品牌厂家？",
+          "dimension_id": "（三）",
+          "dimension_name": "品牌信息认知",
+          "analysis_title": "品牌厂家认知程度（题目5）",
+          "excel_row": 20,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 9,
+          "question_ref": "q08",
+          "display_number": 8,
+          "question_text": "您知道厄贝沙坦氢氯噻嗪片的品牌有进口与国产之分吗？",
+          "dimension_id": "（三）",
+          "dimension_name": "品牌信息认知",
+          "analysis_title": "品牌产地认知（题目9）",
+          "excel_row": 21,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 6,
+          "question_ref": "q09",
+          "display_number": 9,
+          "question_text": "您对厄贝沙坦氢氯噻嗪片某一品牌的包装设计印象如何？",
+          "dimension_id": "（四）",
+          "dimension_name": "品牌形象记忆",
+          "analysis_title": "品牌包装印象（题目6）",
+          "excel_row": 22,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 7,
+          "question_ref": "q10",
+          "display_number": 10,
+          "question_text": "您是否了解不同品牌的厄贝沙坦氢氯噻嗪片在价格上有差异？",
+          "dimension_id": "（四）",
+          "dimension_name": "品牌形象记忆",
+          "analysis_title": "品牌价格差异了解（题目7）",
+          "excel_row": 23,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 11,
+          "question_ref": "q11",
+          "display_number": 11,
+          "question_text": "如果药店有多个品牌的厄贝沙坦氢氯噻嗪片，您会如何选择？",
+          "dimension_id": "（五）",
+          "dimension_name": "购买决策行为",
+          "analysis_title": "多品牌选择偏好（题目11）",
+          "excel_row": 24,
+          "question_type": "single"
+        }
+      ]
+    },
+    {
+      "theme": "厄贝沙坦氢氯噻嗪片-价格敏感度调研-患者",
+      "theme_raw": "厄贝沙坦氢氯噻嗪片-价格敏感度调研-患者",
+      "brand": "欣宝维乐",
+      "product": "厄贝沙坦氢氯噻嗪片",
+      "dimensions": [
+        {
+          "dimension_id": "（一）",
+          "dimension_name": "价格对购买决策的影响",
+          "question_refs": [
+            "q01",
+            "q02",
+            "q03"
+          ]
+        },
+        {
+          "dimension_id": "（二）",
+          "dimension_name": "购药渠道",
+          "question_refs": [
+            "q04"
+          ]
+        },
+        {
+          "dimension_id": "（三）",
+          "dimension_name": "价格感知与比较",
+          "question_refs": [
+            "q05",
+            "q06",
+            "q07",
+            "q08"
+          ]
+        },
+        {
+          "dimension_id": "（四）",
+          "dimension_name": "长期用药负担",
+          "question_refs": [
+            "q09"
+          ]
+        },
+        {
+          "dimension_id": "（五）",
+          "dimension_name": "价格与额外服务的权衡",
+          "question_refs": [
+            "q10"
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "source_question_number": 1,
+          "question_ref": "q01",
+          "display_number": 1,
+          "question_text": "您购买厄贝沙坦氢氯噻嗪片时，价格对您的决策影响程度如何",
+          "dimension_id": "（一）",
+          "dimension_name": "价格对购买决策的影响",
+          "analysis_title": "价格对决策的影响程度分析（题目1）",
+          "excel_row": 25,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 2,
+          "question_ref": "q02",
+          "display_number": 2,
+          "question_text": "购买厄贝沙坦氢氯噻嗪片时，您更关注单盒价格还是单剂量价格？",
+          "dimension_id": "（一）",
+          "dimension_name": "价格对购买决策的影响",
+          "analysis_title": "单盒/单剂量价格关注情况分析（题目2）",
+          "excel_row": 26,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 3,
+          "question_ref": "q03",
+          "display_number": 3,
+          "question_text": "若该药品推出医保报销比例更高的版本（价格略高），您是否愿意选择？",
+          "dimension_id": "（一）",
+          "dimension_name": "价格对购买决策的影响",
+          "analysis_title": "医保报销更高版本选购意愿分析（题目3）",
+          "excel_row": 27,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 4,
+          "question_ref": "q04",
+          "display_number": 4,
+          "question_text": "您购买该药品的主要渠道是？",
+          "dimension_id": "（二）",
+          "dimension_name": "购药渠道",
+          "analysis_title": "主要购买渠道分析（题目4）",
+          "excel_row": 28,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 5,
+          "question_ref": "q05",
+          "display_number": 5,
+          "question_text": "您认为该药品的价格在同类降压药中处于什么水平？",
+          "dimension_id": "（三）",
+          "dimension_name": "价格感知与比较",
+          "analysis_title": "同类药价格水平判断分析（题目5）",
+          "excel_row": 29,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 6,
+          "question_ref": "q06",
+          "display_number": 6,
+          "question_text": "若该药品价格不变，但每盒增加 5 片用量，您是否会更倾向购买？",
+          "dimension_id": "（三）",
+          "dimension_name": "价格感知与比较",
+          "analysis_title": "每盒加量购买倾向分析（题目6）",
+          "excel_row": 30,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 7,
+          "question_ref": "q07",
+          "display_number": 7,
+          "question_text": "购买该药品时，您是否会关注不同厂家生产的同款药品价格差异？",
+          "dimension_id": "（三）",
+          "dimension_name": "价格感知与比较",
+          "analysis_title": "不同厂家价格差异关注度分析（题目7）",
+          "excel_row": 31,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 8,
+          "question_ref": "q08",
+          "display_number": 8,
+          "question_text": "要是厄贝沙坦氢氯噻嗪片价格不变，但包装换成更便携的小包装，您愿意买吗？",
+          "dimension_id": "（三）",
+          "dimension_name": "价格感知与比较",
+          "analysis_title": "便携包装购买意愿分析（题目8）",
+          "excel_row": 32,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 9,
+          "question_ref": "q09",
+          "display_number": 9,
+          "question_text": "您认为该药品的价格对您的长期用药负担影响如何？",
+          "dimension_id": "（四）",
+          "dimension_name": "长期用药负担",
+          "analysis_title": "价格对长期用药的影响分析（题目9）",
+          "excel_row": 33,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 10,
+          "question_ref": "q10",
+          "display_number": 10,
+          "question_text": "若有两个版本的厄贝沙坦氢氯噻嗪片，一个价格低但无额外服务，一个价格略高但能免费咨询用药问题，您选哪个？",
+          "dimension_id": "（五）",
+          "dimension_name": "价格与额外服务的权衡",
+          "analysis_title": "价格与咨询服务选择分析（题目10）",
+          "excel_row": 34,
+          "question_type": "single"
+        }
+      ]
+    },
+    {
+      "theme": "厄贝沙坦氢氯噻嗪片依从性与用药习惯的调研问卷-患者",
+      "theme_raw": "厄贝沙坦氢氯噻嗪片依从性与用药习惯的调研问卷-患者",
+      "brand": "欣宝维乐",
+      "product": "厄贝沙坦氢氯噻嗪片",
+      "dimensions": [
+        {
+          "dimension_id": "（一）",
+          "dimension_name": "用药基础",
+          "question_refs": [
+            "q01"
+          ]
+        },
+        {
+          "dimension_id": "（二）",
+          "dimension_name": "用药认知与知识获取",
+          "question_refs": [
+            "q02",
+            "q03",
+            "q04"
+          ]
+        },
+        {
+          "dimension_id": "（三）",
+          "dimension_name": "用药行为与依从性",
+          "question_refs": [
+            "q05",
+            "q06",
+            "q07",
+            "q08",
+            "q09"
+          ]
+        },
+        {
+          "dimension_id": "（四）",
+          "dimension_name": "依从性提升需求",
+          "question_refs": [
+            "q10"
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "source_question_number": 1,
+          "question_ref": "q01",
+          "display_number": 1,
+          "question_text": "您服用厄贝沙坦氢氯噻嗪片的主要原因是什么？",
+          "dimension_id": "（一）",
+          "dimension_name": "用药基础",
+          "analysis_title": "用药原因分析（题目1）",
+          "excel_row": 35,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 3,
+          "question_ref": "q02",
+          "display_number": 2,
+          "question_text": "您对“厄贝沙坦氢氯噻嗪片”的降压作用了解多少？",
+          "dimension_id": "（二）",
+          "dimension_name": "用药认知与知识获取",
+          "analysis_title": "药物作用了解程度分析（题目3）",
+          "excel_row": 36,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 5,
+          "question_ref": "q03",
+          "display_number": 3,
+          "question_text": "您如何获取关于此药的用药知识？",
+          "dimension_id": "（二）",
+          "dimension_name": "用药认知与知识获取",
+          "analysis_title": "用药知识获取途径分析（题目5）",
+          "excel_row": 37,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 9,
+          "question_ref": "q04",
+          "display_number": 4,
+          "question_text": "您是否参加过与厄贝沙坦氢氯噻嗪片用药相关的健康讲座或培训？",
+          "dimension_id": "（二）",
+          "dimension_name": "用药认知与知识获取",
+          "analysis_title": "健康讲座参与情况分析（题目9）",
+          "excel_row": 38,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 2,
+          "question_ref": "q05",
+          "display_number": 5,
+          "question_text": "在服用此药期间，您监测血压的频率是？",
+          "dimension_id": "（三）",
+          "dimension_name": "用药行为与依从性",
+          "analysis_title": "血压监测频率分析（题目2）",
+          "excel_row": 39,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 4,
+          "question_ref": "q06",
+          "display_number": 6,
+          "question_text": "服药期间，您是否主动避免饮酒或高盐饮食？",
+          "dimension_id": "（三）",
+          "dimension_name": "用药行为与依从性",
+          "analysis_title": "饮食配合情况分析（题目4）",
+          "excel_row": 40,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 6,
+          "question_ref": "q07",
+          "display_number": 7,
+          "question_text": "您是否会自行调整（增加或减少）厄贝沙坦氢氯噻嗪片的服用剂量？",
+          "dimension_id": "（三）",
+          "dimension_name": "用药行为与依从性",
+          "analysis_title": "剂量调整行为分析（题目6）",
+          "excel_row": 41,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 7,
+          "question_ref": "q08",
+          "display_number": 8,
+          "question_text": "您主要通过什么方式来提醒自己按时服药？",
+          "dimension_id": "（三）",
+          "dimension_name": "用药行为与依从性",
+          "analysis_title": "服药提醒方式分析（题目7）",
+          "excel_row": 42,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 8,
+          "question_ref": "q09",
+          "display_number": 9,
+          "question_text": "您是否同时服用其他降压药或保健品？",
+          "dimension_id": "（三）",
+          "dimension_name": "用药行为与依从性",
+          "analysis_title": "联合用药/保健品情况分析（题目8）",
+          "excel_row": 43,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 10,
+          "question_ref": "q10",
+          "display_number": 10,
+          "question_text": "您认为通过哪些方式可以提高患者服用厄贝沙坦氢氯噻嗪片的依从性？",
+          "dimension_id": "（四）",
+          "dimension_name": "依从性提升需求",
+          "analysis_title": "依从性提升方式分析（题目10）",
+          "excel_row": 44,
+          "question_type": "single"
+        }
+      ]
+    },
+    {
+      "theme": "厄贝沙坦氢氯噻嗪片用药体验与疗效反馈-患者调查问卷",
+      "theme_raw": "厄贝沙坦氢氯噻嗪片用药体验与疗效反馈-患者调查问卷",
+      "brand": "欣宝维乐",
+      "product": "厄贝沙坦氢氯噻嗪片",
+      "dimensions": [
+        {
+          "dimension_id": "（一）",
+          "dimension_name": "核心疗效分析",
+          "question_refs": [
+            "q01"
+          ]
+        },
+        {
+          "dimension_id": "（二）",
+          "dimension_name": "安全性评价",
+          "question_refs": [
+            "q02",
+            "q03"
+          ]
+        },
+        {
+          "dimension_id": "（三）",
+          "dimension_name": "用药便利性分析",
+          "question_refs": [
+            "q04",
+            "q05",
+            "q06",
+            "q07"
+          ]
+        },
+        {
+          "dimension_id": "（四）",
+          "dimension_name": "联合用药规范性及安全性认知分析",
+          "question_refs": [
+            "q08",
+            "q09"
+          ]
+        },
+        {
+          "dimension_id": "（五）",
+          "dimension_name": "用药保障与监测管理分析",
+          "question_refs": [
+            "q10",
+            "q11"
+          ]
+        },
+        {
+          "dimension_id": "（六）",
+          "dimension_name": "服务指导评价",
+          "question_refs": [
+            "q12",
+            "q13",
+            "q14"
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "source_question_number": 1,
+          "question_ref": "q01",
+          "display_number": 1,
+          "question_text": "您服用厄贝沙坦氢氯噻嗪片后，血压控制效果如何？",
+          "dimension_id": "（一）",
+          "dimension_name": "核心疗效分析",
+          "analysis_title": "血压控制效果总体分布情况分析（题目1）",
+          "excel_row": 45,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 2,
+          "question_ref": "q02",
+          "display_number": 2,
+          "question_text": "您服用厄贝沙坦氢氯噻嗪片期间，是否出现过头晕、头痛症状？",
+          "dimension_id": "（二）",
+          "dimension_name": "安全性评价",
+          "analysis_title": "头晕头痛症状发生情况分析（题目2）",
+          "excel_row": 46,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 3,
+          "question_ref": "q03",
+          "display_number": 3,
+          "question_text": "您服用厄贝沙坦氢氯噻嗪片期间，是否出现过口渴、多尿情况？",
+          "dimension_id": "（二）",
+          "dimension_name": "安全性评价",
+          "analysis_title": "口渴多尿症状发生情况分析（题目3）",
+          "excel_row": 47,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 4,
+          "question_ref": "q04",
+          "display_number": 4,
+          "question_text": "您通常通过什么渠道购买厄贝沙坦氢氯噻嗪片？",
+          "dimension_id": "（三）",
+          "dimension_name": "用药便利性分析",
+          "analysis_title": "药品购买渠道分析（题目4）",
+          "excel_row": 48,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 5,
+          "question_ref": "q05",
+          "display_number": 5,
+          "question_text": "您认为厄贝沙坦氢氯噻嗪片的价格对您的用药负担影响如何？",
+          "dimension_id": "（三）",
+          "dimension_name": "用药便利性分析",
+          "analysis_title": "药品价格负担分析（题目5）",
+          "excel_row": 49,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 6,
+          "question_ref": "q06",
+          "display_number": 6,
+          "question_text": "您服用厄贝沙坦氢氯噻嗪片的剂量是否严格按照医嘱？",
+          "dimension_id": "（三）",
+          "dimension_name": "用药便利性分析",
+          "analysis_title": "药品剂量依从性评价（题目6）",
+          "excel_row": 50,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 7,
+          "question_ref": "q07",
+          "display_number": 7,
+          "question_text": "您对厄贝沙坦氢氯噻嗪片的服药频率满意度如何？",
+          "dimension_id": "（三）",
+          "dimension_name": "用药便利性分析",
+          "analysis_title": "药品服药频率满意度（题目7）",
+          "excel_row": 51,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 8,
+          "question_ref": "q08",
+          "display_number": 8,
+          "question_text": "您服用厄贝沙坦氢氯噻嗪片期间，是否同时服用其他降压药物？",
+          "dimension_id": "（四）",
+          "dimension_name": "联合用药规范性及安全性认知分析",
+          "analysis_title": "联合用药情况分析（题目8）",
+          "excel_row": 52,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 9,
+          "question_ref": "q09",
+          "display_number": 9,
+          "question_text": "您是否咨询过医生，确认厄贝沙坦氢氯噻嗪片与其他药物可同时服用？",
+          "dimension_id": "（四）",
+          "dimension_name": "联合用药规范性及安全性认知分析",
+          "analysis_title": "联合用药安全性咨询情况分析（题目9）",
+          "excel_row": 53,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 10,
+          "question_ref": "q10",
+          "display_number": 10,
+          "question_text": "您所在地区的厄贝沙坦氢氯噻嗪片供应是否稳定？",
+          "dimension_id": "（五）",
+          "dimension_name": "用药保障与监测管理分析",
+          "analysis_title": "药品供应稳定性分析（题目10）",
+          "excel_row": 54,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 11,
+          "question_ref": "q11",
+          "display_number": 11,
+          "question_text": "您服用厄贝沙坦氢氯噻嗪片期间，是否定期监测血压？",
+          "dimension_id": "（五）",
+          "dimension_name": "用药保障与监测管理分析",
+          "analysis_title": "血压定期监测情况分析（题目11）",
+          "excel_row": 55,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 12,
+          "question_ref": "q12",
+          "display_number": 12,
+          "question_text": "您对厄贝沙坦氢氯噻嗪片药品包装的便利性评价如何？",
+          "dimension_id": "（六）",
+          "dimension_name": "服务指导评价",
+          "analysis_title": "药品包装便利性评价（题目12）",
+          "excel_row": 56,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 13,
+          "question_ref": "q13",
+          "display_number": 13,
+          "question_text": "您对厄贝沙坦氢氯噻嗪片说明书中 “用法用量”“不良反应” 的标注清晰度评价如何？",
+          "dimension_id": "（六）",
+          "dimension_name": "服务指导评价",
+          "analysis_title": "药品说明书清晰度评价（题目13）",
+          "excel_row": 57,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 14,
+          "question_ref": "q14",
+          "display_number": 14,
+          "question_text": "您认为当前获取的用药指导是否足够详细准确？",
+          "dimension_id": "（六）",
+          "dimension_name": "服务指导评价",
+          "analysis_title": "用药指导详细准确度评价（题目14）",
+          "excel_row": 58,
+          "question_type": "single"
+        }
+      ]
+    },
+    {
+      "theme": "补中益气口服液产品满意度调研-患者",
+      "theme_raw": "补中益气口服液产品满意度调研-患者",
+      "brand": "延诺林",
+      "product": "补中益气口服液",
+      "dimensions": [
+        {
+          "dimension_id": "（一）",
+          "dimension_name": "患者用药基本情况分析",
+          "question_refs": [
+            "q01",
+            "q02",
+            "q03"
+          ]
+        },
+        {
+          "dimension_id": "（二）",
+          "dimension_name": "产品体验评价分析",
+          "question_refs": [
+            "q04",
+            "q05"
+          ]
+        },
+        {
+          "dimension_id": "（三）",
+          "dimension_name": "服用效果反馈分析",
+          "question_refs": [
+            "q06",
+            "q07"
+          ]
+        },
+        {
+          "dimension_id": "（四）",
+          "dimension_name": "药品安全性与温和性分析",
+          "question_refs": [
+            "q08",
+            "q09"
+          ]
+        },
+        {
+          "dimension_id": "（五）",
+          "dimension_name": "用药指导评价与需求分析",
+          "question_refs": [
+            "q10",
+            "q11"
+          ]
+        },
+        {
+          "dimension_id": "（六）",
+          "dimension_name": "推荐意愿与改进建议分析",
+          "question_refs": [
+            "q12",
+            "q13"
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "source_question_number": 1,
+          "question_ref": "q01",
+          "display_number": 1,
+          "question_text": "您使用补中益气口服液多长时间了？",
+          "dimension_id": "（一）",
+          "dimension_name": "患者用药基本情况分析",
+          "analysis_title": "使用补中益气口服液时长（题目1）",
+          "excel_row": 59,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 2,
+          "question_ref": "q02",
+          "display_number": 2,
+          "question_text": "您使用该产品主要是想改善以下哪种情况？",
+          "dimension_id": "（一）",
+          "dimension_name": "患者用药基本情况分析",
+          "analysis_title": "使用产品主要原因（题目2）",
+          "excel_row": 60,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 3,
+          "question_ref": "q03",
+          "display_number": 3,
+          "question_text": "您是通过何种渠道了解到“补中益气口服液”的？",
+          "dimension_id": "（一）",
+          "dimension_name": "患者用药基本情况分析",
+          "analysis_title": "了解产品信息渠道（题目3）",
+          "excel_row": 61,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 4,
+          "question_ref": "q04",
+          "display_number": 4,
+          "question_text": "您认为本产品的口味如何？",
+          "dimension_id": "（二）",
+          "dimension_name": "产品体验评价分析",
+          "analysis_title": "对产品口味的接受度（题目4）",
+          "excel_row": 62,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 5,
+          "question_ref": "q05",
+          "display_number": 5,
+          "question_text": "您认为口服液剂型（相比丸剂、片剂）的便利性如何？",
+          "dimension_id": "（二）",
+          "dimension_name": "产品体验评价分析",
+          "analysis_title": "口服液剂型服用便利性（题目5）",
+          "excel_row": 63,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 6,
+          "question_ref": "q06",
+          "display_number": 6,
+          "question_text": "服用补中益气口服液后，您感觉体倦乏力症状的改善程度如何？",
+          "dimension_id": "（三）",
+          "dimension_name": "服用效果反馈分析",
+          "analysis_title": "体倦乏力症状的改善程度（题目6）",
+          "excel_row": 64,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 11,
+          "question_ref": "q07",
+          "display_number": 7,
+          "question_text": "从长期服用（超过一个月）的角度看，您认为其效果是否稳定？",
+          "dimension_id": "（三）",
+          "dimension_name": "服用效果反馈分析",
+          "analysis_title": "长期服用效果的稳定性（题目11）",
+          "excel_row": 65,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 7,
+          "question_ref": "q08",
+          "display_number": 8,
+          "question_text": "在服用本品期间，您是否出现过任何不适感？",
+          "dimension_id": "（四）",
+          "dimension_name": "药品安全性与温和性分析",
+          "analysis_title": "不良反应情况（题目7）",
+          "excel_row": 66,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 8,
+          "question_ref": "q09",
+          "display_number": 9,
+          "question_text": "与您之前服用过的其他类似功效药物相比，您认为本品的温和度（副作用小）如何？",
+          "dimension_id": "（四）",
+          "dimension_name": "药品安全性与温和性分析",
+          "analysis_title": "与同类产品温和性比较（题目8）",
+          "excel_row": 67,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 9,
+          "question_ref": "q10",
+          "display_number": 10,
+          "question_text": "你对本品说明书中“用法用量”“注意事项”的详细程度和易懂性评价如何？",
+          "dimension_id": "（五）",
+          "dimension_name": "用药指导评价与需求分析",
+          "analysis_title": "说明书易懂性评价（题目9）",
+          "excel_row": 68,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 12,
+          "question_ref": "q11",
+          "display_number": 11,
+          "question_text": "在服用过程中，您是否感觉需要专业指导？",
+          "dimension_id": "（五）",
+          "dimension_name": "用药指导评价与需求分析",
+          "analysis_title": "用药专业指导需求（题目12）",
+          "excel_row": 69,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 10,
+          "question_ref": "q12",
+          "display_number": 12,
+          "question_text": "您是否愿意将补中益气口服液推荐给有类似需求的亲友？",
+          "dimension_id": "（六）",
+          "dimension_name": "推荐意愿与改进建议分析",
+          "analysis_title": "产品推荐意愿（题目10）",
+          "excel_row": 70,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 13,
+          "question_ref": "q13",
+          "display_number": 13,
+          "question_text": "您认为本品最需要改进的方面是？",
+          "dimension_id": "（六）",
+          "dimension_name": "推荐意愿与改进建议分析",
+          "analysis_title": "产品改进建议（题目13）",
+          "excel_row": 71,
+          "question_type": "single"
+        }
+      ]
+    },
+    {
+      "theme": "补中益气口服液的用药体验与疗效反馈调研问卷-患者",
+      "theme_raw": "补中益气口服液的用药体验与疗效反馈调研问卷-患者",
+      "brand": "延诺林",
+      "product": "补中益气口服液",
+      "dimensions": [
+        {
+          "dimension_id": "（一）",
+          "dimension_name": "用药需求与适应症分析",
+          "question_refs": [
+            "q01"
+          ]
+        },
+        {
+          "dimension_id": "（二）",
+          "dimension_name": "购药渠道分析",
+          "question_refs": [
+            "q02"
+          ]
+        },
+        {
+          "dimension_id": "（三）",
+          "dimension_name": "用药行为与依从性分析",
+          "question_refs": [
+            "q03",
+            "q04"
+          ]
+        },
+        {
+          "dimension_id": "（四）",
+          "dimension_name": "用药体验分析",
+          "question_refs": [
+            "q05",
+            "q06",
+            "q07"
+          ]
+        },
+        {
+          "dimension_id": "（五）",
+          "dimension_name": "疗效感知与产品评价分析",
+          "question_refs": [
+            "q08",
+            "q09",
+            "q10",
+            "q11",
+            "q12"
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "source_question_number": 1,
+          "question_ref": "q01",
+          "display_number": 1,
+          "question_text": "您当时是因何种症状服用补中益气口服液的？",
+          "dimension_id": "（一）",
+          "dimension_name": "用药需求与适应症分析",
+          "analysis_title": "服用原因分析（题目1）",
+          "excel_row": 72,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 2,
+          "question_ref": "q02",
+          "display_number": 2,
+          "question_text": "您是通过哪种途径获得补中益气口服液的？",
+          "dimension_id": "（二）",
+          "dimension_name": "购药渠道分析",
+          "analysis_title": "购药途径分析（题目2）",
+          "excel_row": 73,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 3,
+          "question_ref": "q03",
+          "display_number": 3,
+          "question_text": "您持续服用了多长时间？",
+          "dimension_id": "（三）",
+          "dimension_name": "用药行为与依从性分析",
+          "analysis_title": "用药时长分析（题目3）",
+          "excel_row": 74,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 4,
+          "question_ref": "q04",
+          "display_number": 4,
+          "question_text": "您是否严格按照说明书或医生建议的剂量服用？",
+          "dimension_id": "（三）",
+          "dimension_name": "用药行为与依从性分析",
+          "analysis_title": "剂量依从性分析（题目4）",
+          "excel_row": 75,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 5,
+          "question_ref": "q05",
+          "display_number": 5,
+          "question_text": "您对补中益气口服液的口味接受度如何？",
+          "dimension_id": "（四）",
+          "dimension_name": "用药体验分析",
+          "analysis_title": "口味接受度分析（题目5）",
+          "excel_row": 76,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 6,
+          "question_ref": "q06",
+          "display_number": 6,
+          "question_text": "服用后是否出现过以下不适？",
+          "dimension_id": "（四）",
+          "dimension_name": "用药体验分析",
+          "analysis_title": "用药安全性分析（题目6）",
+          "excel_row": 77,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 7,
+          "question_ref": "q07",
+          "display_number": 7,
+          "question_text": "口服液的包装设计（如开启、服用便利性）您是否满意？",
+          "dimension_id": "（四）",
+          "dimension_name": "用药体验分析",
+          "analysis_title": "包装满意度分析 （题目7）",
+          "excel_row": 78,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 8,
+          "question_ref": "q08",
+          "display_number": 8,
+          "question_text": "总体来看，您感觉补中益气口服液对您主要症状的改善程度如何？",
+          "dimension_id": "（五）",
+          "dimension_name": "疗效感知与产品评价分析",
+          "analysis_title": "症状改善程度分析（题目8）",
+          "excel_row": 79,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 9,
+          "question_ref": "q09",
+          "display_number": 9,
+          "question_text": "您认为补中益气口服液在哪些方面需要改进?",
+          "dimension_id": "（五）",
+          "dimension_name": "疗效感知与产品评价分析",
+          "analysis_title": "产品改进建议分析（题目9）",
+          "excel_row": 80,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 10,
+          "question_ref": "q10",
+          "display_number": 10,
+          "question_text": "在服用补中益气口服液期间，您是否配合了其他治疗或调理方式？",
+          "dimension_id": "（五）",
+          "dimension_name": "疗效感知与产品评价分析",
+          "analysis_title": "联合调理方式分析（题目10）",
+          "excel_row": 81,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 11,
+          "question_ref": "q11",
+          "display_number": 11,
+          "question_text": "与您之前服用过的其他类似中成药相比，您认为补中益气口服液疗效如何？",
+          "dimension_id": "（五）",
+          "dimension_name": "疗效感知与产品评价分析",
+          "analysis_title": "同类产品对比分析（题目11）",
+          "excel_row": 82,
+          "question_type": "single"
+        },
+        {
+          "source_question_number": 12,
+          "question_ref": "q12",
+          "display_number": 12,
+          "question_text": "除了治疗作用，您是否感觉到其他积极的改变？",
+          "dimension_id": "（五）",
+          "dimension_name": "疗效感知与产品评价分析",
+          "analysis_title": "额外获益感知分析（题目12）",
+          "excel_row": 83,
+          "question_type": "single"
+        }
+      ]
+    }
+  ],
+  "$schema_notes": "question_type: \"single\"=单选(硬校验合计≈100%+人数≈total)，升级后全部82题已标注"
+}

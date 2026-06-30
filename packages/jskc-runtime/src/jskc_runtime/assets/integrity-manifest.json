@@ -1,0 +1,52 @@
+{
+  "$schema_version": "1.0.0",
+  "template_file": "kangcai-report-template.docx",
+  "template_sha256": "7f66a5fda829ecda93fddeab38a212dc156c6ae180f96222193fcb83327f5516",
+  "master_reference_sha256": "31056dc91c4b5b87a453143fbd09f2c37ad180fd3b893174af4eb2a1f65ee29d",
+  "cover_textbox_replacements": [
+    "'——厄贝沙坦氢氯噻嗪片产品满意度调研（患者版）-上海市' -> '——{{cover.theme_short}}-{{cover.region}}'",
+    "'——厄贝沙坦氢氯噻嗪片产品满意度调研（患者版）-上海市' -> '——{{cover.theme_short}}-{{cover.region}}'",
+    "'2026.04.01-04.30' -> '{{cover.period}}'",
+    "'2026.04.01-04.30' -> '{{cover.period}}'",
+    "'江苏康彩生物科技有限公司' -> '{{cover.service_provider}}'",
+    "'江苏康彩生物科技有限公司' -> '{{cover.service_provider}}'",
+    "'品种：厄贝沙坦氢氯噻嗪片' -> '品种：{{cover.product}}'",
+    "'品种：厄贝沙坦氢氯噻嗪片' -> '品种：{{cover.product}}'"
+  ],
+  "anchors": {
+    "overview": "{{block.overview}}",
+    "background": "{{block.background}}",
+    "objectives": "{{repeat.objectives}}",
+    "survey_info": "{{block.survey_info}}",
+    "dimensions": "{{repeat.dimensions}}",
+    "overall": "{{block.overall}}",
+    "strengths": "{{repeat.strengths}}",
+    "gaps": "{{repeat.gaps}}",
+    "recommendations": "{{repeat.recommendations}}",
+    "outlook": "{{repeat.outlook}}"
+  },
+  "prototype_markers": {
+    "dimension_heading": "<!--PROTO:dimension_heading-->",
+    "dimension_intro": "<!--PROTO:dimension_intro-->",
+    "question_heading": "<!--PROTO:question_heading-->",
+    "question_intro": "<!--PROTO:question_intro-->",
+    "question_table": "<!--PROTO:question_table-->",
+    "analysis_paragraph": "<!--PROTO:analysis_paragraph-->",
+    "strength_item": "<!--PROTO:strength_item-->",
+    "gap_item": "<!--PROTO:gap_item-->",
+    "recommendation_item": "<!--PROTO:recommendation_item-->",
+    "outlook_item": "<!--PROTO:outlook_item-->"
+  },
+  "fixed_keep_substrings": [
+    "报告概述",
+    "调研基本信息",
+    "调研的核心目的如下：",
+    "样本统计与关键分析",
+    "总结",
+    "（一）总体评价",
+    "2.存在不足",
+    "（二）针对性建议",
+    "基于调研发现的优势和不足，提出以下针对性建议：",
+    "（三）未来展望"
+  ]
+}
