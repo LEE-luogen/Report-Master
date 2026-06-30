@@ -100,4 +100,49 @@ OK
 
 - 上海 1859 样本缺失（用户确认无）→ 真实 E2E 覆盖 2 套真实 + 1 套合成或 Skill master fixture。
 - content-service 2 项预存失败不在本任务修复范围。
-- Python 3.14 + macOS 环境基线确认；CI/容器需补 `pip install -e packages/jskc-runtime`（Phase 1）。
+- Python 3.14 + macOS 环境基线确认。
+
+## 7. Phase 1+ 环境约束（用户硬约束）
+
+- **禁止向系统 Python 全局执行 editable install**。所有 Phase 必须使用
+  worktree 内 `.venv`（带 `--system-site-packages` 以复用 `openpyxl`、
+  `python-docx`、`jsonschema` 等），或通过 `PYTHONPATH=packages/jskc-runtime/src`
+  方式验证。
+- 容器/CI 构建仍保留 `pip install -e packages/jskc-runtime` 路径，
+  但本地开发不允许污染系统 site-packages。
+- 迁移模块必须使用 package 相对导入 (`from .question_binding import bind`)，
+  禁止保留任何 `sys.path.insert()` 或裸模块导入。
+- `build_payload()` 的 `分类N` fallback 必须由严格 preflight 阻止；
+  对应 Phase 1 落地：在 `payload.build()` 中加入对 `category_labels` 数量
+  与原 Skill `preflight_content` 同等强度的最终守门，确保即使绕过
+  preflight 直接调用 `build()` 也不会向生产输出 `分类N` 占位文本。
+
+## 8. 真实 E2E 三套覆盖方案（PLAN 第十节"上海 1859"偏差）
+
+| # | 样本 | 来源 | 覆盖目的 |
+|---|------|------|----------|
+| 1 | 重庆-依从 n=941 | Skill `tests/fixtures/real/adherence-chongqing.xlsx`（用户 XLSX SHA 一致） | 跨题号重排（1,3,5,9,2,4,6,7,8,10）路径 |
+| 2 | 浙江-疗效 n=1445 | Skill `tests/fixtures/real/efficacy-zhejiang.xlsx` | 14 题/6 维度的最大主题 |
+| 3 | 满意度 master fixture | Skill `tests/fixtures/master-questionnaire.xlsx` + `master-content.json`（公司已合成且通过 Skill 39 项回归） | 12 题/6 维度 satisfaction 主题；上海 1859 真实 XLSX 缺失，使用此 master 替代 |
+
+交付报告将明确披露第 3 套是 master 合成数据，并标记"上海 1859 真实样本待用户补齐后单独回归"。
+
+## 9. v1 清理时序硬约束
+
+PLAN 第十一节要求"不得先删除旧实现"。本任务严格遵守的顺序：
+
+1. **Phase 1-6 期间 v1 完全保留**：
+   - 不修改 `apps/web/report-contracts/profiles/.../v1/`。
+   - 不修改 `apps/content-service/profiles/kangcai/producer.py`。
+   - 不修改 `apps/template-service/scripts/kangcai_renderer.py`。
+   - 不修改 `renderer_registry.py` 中 `kangcai-docx-v1` 注册。
+   - 不修改 Worker 与预览中的 v1 处理路径。
+2. **Phase 4-6 期间 v2 以新文件并存**：v2 producer/renderer/profile 全部新建，
+   旧文件原样保留，仅在 `renderer_registry` / `profile-registry` 注册表中追加 v2 条目。
+3. **Phase 7-9 v2 全量通过测试后**：
+   - 切换 Profile 注册的 `defaultVersion`。
+   - 已完成（completed）任务保持不动。
+   - 未开始（v1 draft/queued）任务通过迁移脚本切换。
+4. **Phase 10 才执行删除**：v1 producer/renderer/profile 整体物理删除，
+   并在同一提交中删除 v1 测试夹具（含"5.1 重点问题分析"）。
+5. **回滚策略**：Phase 10 前任一阶段失败可直接 revert 到上一提交，v1 仍工作。
