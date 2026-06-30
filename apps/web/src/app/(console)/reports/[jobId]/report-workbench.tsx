@@ -377,6 +377,8 @@ export default function ReportWorkbench({ initialWorkspace }: ReportWorkbenchPro
               preview={previewForRender}
               highlightedAnchorId={highlightedAnchor}
               status={job.status}
+              isRunning={isRunning}
+              steps={workspace.steps}
             />
             {!autoFollow && isRunning && (
               <button

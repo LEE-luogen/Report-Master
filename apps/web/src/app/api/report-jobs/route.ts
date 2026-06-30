@@ -1,5 +1,6 @@
 import { ZodError } from "zod";
 
+import { prisma } from "@/server/db";
 import { fail, newRequestId, ok } from "@/server/http";
 import {
   createReportJob,
@@ -7,7 +8,9 @@ import {
   listReportJobsPaginated,
 } from "@/server/report-jobs/repository";
 import {
+  type ReportJobInput,
   type ReportJobInputV1,
+  type ReportJobInputV2,
   ReportJobInputSchema,
 } from "@/server/report-jobs/schema";
 import { reportJobReferenceErrors } from "@/server/report-jobs/reference-validation";
@@ -15,6 +18,9 @@ import {
   getReportJobQueue,
   isQueueConfigured,
 } from "@/server/queue/report-jobs";
+import { buildRequirements } from "@/server/report-profiles/requirements";
+import { validateDynamicInputs } from "@/server/report-profiles/input-validation";
+import type { TemplateCapability } from "@/server/report-profiles/types";
 
 const DEV_CREATED_BY_ID = "dev-system-user";
 
@@ -30,7 +36,7 @@ function zodDetails(
 async function readAndValidate(
   body: unknown,
 ): Promise<
-  | { ok: true; data: ReportJobInputV1 }
+  | { ok: true; data: ReportJobInput }
   | { ok: false; response: Response }
 > {
   const requestId = newRequestId();
@@ -60,6 +66,225 @@ async function readAndValidate(
       }),
     };
   }
+}
+
+/**
+ * Handle v1 input: validate references, resolve routing fields from template version capability,
+ * and convert to job creation params.
+ */
+async function handleV1Input(
+  data: ReportJobInputV1,
+  requestId: string,
+  templateVersion?: Awaited<ReturnType<typeof prisma.templateVersion.findUnique>>,
+) {
+  const refs = await ensureReportJobReferences(data);
+  const refErrors = reportJobReferenceErrors(refs);
+  if (refErrors.length > 0) {
+    return {
+      ok: false as const,
+      response: fail({
+        status: 400,
+        code: "REPORT_JOB_REFERENCE_INVALID",
+        message: "任务引用对象校验失败",
+        requestId,
+        details: refErrors,
+      }),
+    };
+  }
+
+  // Load template version if not passed in (to get routing fields)
+  if (!templateVersion) {
+    templateVersion = await prisma.templateVersion.findUnique({
+      where: { id: data.template_version_id },
+    });
+  }
+
+  // Resolve routing fields from template version
+  const tv = templateVersion as
+    | { profileId?: string | null; profileVersion?: string | null; contentSchema?: string | null; rendererId?: string | null; capability?: TemplateCapability | null }
+    | null
+    | undefined;
+  const profileId = tv?.profileId ?? null;
+  const profileVersion = tv?.profileVersion ?? null;
+  const contentSchema = tv?.contentSchema ?? null;
+  const rendererId = tv?.rendererId ?? null;
+
+  return {
+    ok: true as const,
+    params: {
+      title:
+        data.title ||
+        `${(refs as { product?: { name?: string } }).product?.name ?? ""}-${(refs as { theme?: { name?: string } }).theme?.name ?? ""}报告`,
+      themeId: data.theme_id,
+      productId: data.product_id,
+      templateVersionId: data.template_version_id,
+      dataSourceId: data.data_source_id,
+      region: data.region,
+      surveyPeriod: data.survey_period,
+      keyIssueQuestionRefs: data.key_issue_question_refs,
+      serviceUnit: data.service_unit,
+      validCount: data.valid_count,
+      outputFormat: data.output_format,
+      remark: data.remark,
+      createdById: DEV_CREATED_BY_ID,
+      // Routing fields resolved from template version capability
+      profileId: profileId ?? undefined,
+      profileVersion: profileVersion ?? undefined,
+      contentSchema: contentSchema ?? undefined,
+      rendererId: rendererId ?? undefined,
+      jobInputs: { key_issue_question_refs: data.key_issue_question_refs } as Record<string, unknown>,
+    },
+  };
+}
+
+/**
+ * Handle v2 input: load capability, build requirements, validate dynamic inputs.
+ */
+async function handleV2Input(
+  data: ReportJobInputV2,
+  requestId: string,
+) {
+  // Load template version with capability
+  const templateVersion = await prisma.templateVersion.findUnique({
+    where: { id: data.template_version_id },
+    include: { template: true },
+  });
+
+  if (!templateVersion) {
+    return {
+      ok: false as const,
+      response: fail({
+        status: 404,
+        code: "TEMPLATE_VERSION_NOT_FOUND",
+        message: `模板版本 ${data.template_version_id} 不存在`,
+        requestId,
+      }),
+    };
+  }
+
+  if (templateVersion.status !== "published") {
+    return {
+      ok: false as const,
+      response: fail({
+        status: 400,
+        code: "TEMPLATE_NOT_PUBLISHED",
+        message: "模板版本未发布，禁止创建生成任务",
+        requestId,
+      }),
+    };
+  }
+
+  const capability = (templateVersion as unknown as { capability: TemplateCapability | null }).capability;
+  if (!capability) {
+    return {
+      ok: false as const,
+      response: fail({
+        status: 400,
+        code: "TEMPLATE_CAPABILITY_INVALID",
+        message: "模板版本缺少能力声明（capability）",
+        requestId,
+      }),
+    };
+  }
+
+  // Build requirements
+  const reqResult = buildRequirements(data.template_version_id, capability);
+  if (!reqResult.ok) {
+    return {
+      ok: false as const,
+      response: fail({
+        status: 400,
+        code: reqResult.error.code,
+        message: reqResult.error.message,
+        requestId,
+      }),
+    };
+  }
+
+  // Validate dynamic inputs against requirements
+  const inputs = (data.inputs ?? {}) as Record<string, unknown>;
+  const inputErrors = validateDynamicInputs(
+    inputs,
+    capability.input_requirements ?? [],
+  );
+  if (inputErrors.length > 0) {
+    return {
+      ok: false as const,
+      response: fail({
+        status: 422,
+        code: "DYNAMIC_INPUT_INVALID",
+        message: "动态输入校验失败",
+        requestId,
+        details: inputErrors,
+      }),
+    };
+  }
+
+  // Validate data source exists
+  const dataSource = await prisma.dataSource.findUnique({
+    where: { id: data.data_source_id },
+  });
+  if (!dataSource) {
+    return {
+      ok: false as const,
+      response: fail({
+        status: 400,
+        code: "REPORT_JOB_REFERENCE_INVALID",
+        message: "数据源不存在",
+        requestId,
+        details: [{ path: "data_source_id", message: "数据源不存在" }],
+      }),
+    };
+  }
+
+  // Extract theme/product from inputs or use defaults
+  const themeId = (inputs.theme_id as string) ?? "";
+  const productId = (inputs.product_id as string) ?? "";
+
+  // Validate theme/product if provided
+  if (themeId) {
+    const theme = await prisma.reportTheme.findUnique({ where: { id: themeId } });
+    if (!theme) {
+      return {
+        ok: false as const,
+        response: fail({
+          status: 400,
+          code: "REPORT_JOB_REFERENCE_INVALID",
+          message: "主题不存在",
+          requestId,
+          details: [{ path: "theme_id", message: "主题不存在" }],
+        }),
+      };
+    }
+  }
+
+  const requirements = reqResult.requirements;
+  const keyIssueRefs = (inputs.key_issue_question_refs as string[]) ?? [];
+
+  return {
+    ok: true as const,
+    params: {
+      title:
+        data.title ?? `${requirements.profile.display_name}报告`,
+      themeId,
+      productId,
+      templateVersionId: data.template_version_id,
+      dataSourceId: data.data_source_id,
+      region: (inputs.region as string) ?? "",
+      surveyPeriod: (inputs.survey_period as string) ?? "",
+      keyIssueQuestionRefs: keyIssueRefs,
+      serviceUnit: inputs.service_unit as string | undefined,
+      validCount: inputs.valid_count as number | undefined,
+      outputFormat: data.output_format,
+      createdById: DEV_CREATED_BY_ID,
+      profileId: requirements.profile.id,
+      profileVersion: requirements.profile.version,
+      contentSchema: capability.accepts.content_schema,
+      rendererId: requirements.renderer_id,
+      jobInputs: inputs,
+      requirementsSnapshot: requirements as unknown as Record<string, unknown>,
+    },
+  };
 }
 
 export async function GET(request: Request) {
@@ -106,35 +331,20 @@ export async function POST(request: Request) {
     return parsed.response;
   }
 
-  const refs = await ensureReportJobReferences(parsed.data);
-  const refErrors = reportJobReferenceErrors(refs);
-  if (refErrors.length > 0) {
-    return fail({
-      status: 400,
-      code: "REPORT_JOB_REFERENCE_INVALID",
-      message: "任务引用对象校验失败",
-      requestId,
-      details: refErrors,
-    });
+  const data = parsed.data;
+  let result;
+
+  if (data.contract_version === "report-job-input-v1") {
+    result = await handleV1Input(data, requestId);
+  } else {
+    result = await handleV2Input(data, requestId);
   }
 
-  const job = await createReportJob({
-    title:
-      parsed.data.title ||
-      `${refs.product?.name ?? ""}-${refs.theme?.name ?? ""}报告`,
-    themeId: parsed.data.theme_id,
-    productId: parsed.data.product_id,
-    templateVersionId: parsed.data.template_version_id,
-    dataSourceId: parsed.data.data_source_id,
-    region: parsed.data.region,
-    surveyPeriod: parsed.data.survey_period,
-    keyIssueQuestionRefs: parsed.data.key_issue_question_refs,
-    serviceUnit: parsed.data.service_unit,
-    validCount: parsed.data.valid_count,
-    outputFormat: parsed.data.output_format,
-    remark: parsed.data.remark,
-    createdById: DEV_CREATED_BY_ID,
-  });
+  if (!result.ok) {
+    return result.response;
+  }
+
+  const job = await createReportJob(result.params);
 
   const queue = getReportJobQueue();
   await queue.add(

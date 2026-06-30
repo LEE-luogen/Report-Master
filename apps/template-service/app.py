@@ -19,10 +19,12 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.content_v1_bridge import BridgeInput, build_legacy_payload  # noqa: E402
 from scripts.manifest_builder import load_and_build  # noqa: E402
-from scripts.output_validator import validate_docx_output  # noqa: E402
-from scripts.render_from_template import TemplateRenderer  # noqa: E402
+from scripts.renderer_registry import (  # noqa: E402
+    get_renderer,
+    list_renderers,
+    resolve_manifest_path,
+)
 from scripts.template_contract import ContractError, load_manifest  # noqa: E402
 from scripts.template_preflight import TemplatePreflightError, preflight_template  # noqa: E402
 
@@ -65,13 +67,8 @@ def _sanitize_preflight_result(result: dict) -> dict:
     return sanitized
 
 
-def _resolve_manifest_path(template_id: str | None) -> Path:
-    if template_id is None or template_id == "efficacy-v1":
-        return ROOT / "templates" / "efficacy" / "manifest.json"
-    raise ValueError(f"unsupported template_id: {template_id}")
-
-
 class ScanRequest(BaseModel):
+    renderer_id: str | None = None
     template_id: str | None = None
     template_version: str = "1"
     template_docx_base64: str | None = Field(
@@ -81,12 +78,14 @@ class ScanRequest(BaseModel):
 
 
 class PreflightRequest(BaseModel):
+    renderer_id: str | None = None
     content_v1: dict = Field(..., description="structured_content.v1.json")
     template_id: str | None = None
     template_type: str = Field(..., min_length=1)
 
 
 class RenderRequest(BaseModel):
+    renderer_id: str | None = None
     content_v1: dict = Field(..., description="structured_content.v1.json")
     template_id: str | None = None
     template_type: str = Field(..., min_length=1)
@@ -133,12 +132,17 @@ async def health() -> dict[str, str]:
     return {"status": "ok", "service": "template-service", "version": "1.0.0"}
 
 
+@app.get("/renderers")
+async def get_renderers() -> dict[str, Any]:
+    return {"data": list_renderers()}
+
+
 @app.post("/scan")
 async def scan(request: Request, body: ScanRequest) -> JSONResponse:
     request_id = request.state.request_id
     tmp_docx: Path | None = None
     try:
-        manifest_path = _resolve_manifest_path(body.template_id)
+        manifest_path, _ = resolve_manifest_path(body.renderer_id or body.template_id)
         if body.template_docx_base64:
             try:
                 binary = base64.b64decode(body.template_docx_base64, validate=True)
@@ -180,15 +184,32 @@ async def scan(request: Request, body: ScanRequest) -> JSONResponse:
 @app.post("/preflight")
 async def preflight(request: Request, body: PreflightRequest) -> JSONResponse:
     request_id = request.state.request_id
+    renderer_id = body.renderer_id or body.template_id
     try:
-        manifest_path = _resolve_manifest_path(body.template_id)
+        renderer_entry = get_renderer(renderer_id) if renderer_id else None
+    except KeyError as exc:
+        return _error_response(
+            status_code=400,
+            code=ErrorCode.VALIDATION_ERROR,
+            message=str(exc),
+            request_id=request_id,
+        )
+
+    try:
+        manifest_path, _ = resolve_manifest_path(renderer_id)
         contract = load_manifest(manifest_path)
-        payload = build_legacy_payload(
-            BridgeInput(
-                content_v1=body.content_v1,
-                template_type=body.template_type,
-                template_doc=contract.template_path,
+        adapter = renderer_entry.content_adapter if renderer_entry else None
+        if adapter is None:
+            return _error_response(
+                status_code=500,
+                code=ErrorCode.INTERNAL_ERROR,
+                message=f"renderer {renderer_id!r} 未注册 content_adapter",
+                request_id=request_id,
             )
+        payload = adapter(
+            content_v1=body.content_v1,
+            template_type=body.template_type,
+            template_doc=contract.template_path,
         )
     except ContractError as exc:
         return _error_response(
@@ -198,11 +219,22 @@ async def preflight(request: Request, body: PreflightRequest) -> JSONResponse:
             request_id=request_id,
         )
     except ValueError as exc:
+        # Adapter-level validation failure: prefer VALIDATION_ERROR when the
+        # adapter explicitly tagged a field path (eg KangcaiPayloadError);
+        # otherwise default to TEMPLATE_PREFLIGHT_FAILED for backward compat.
+        details: list[Any] = [str(exc)]
+        field_path = getattr(exc, "field_path", None)
+        if field_path:
+            details.append({"field": field_path})
+            code = ErrorCode.VALIDATION_ERROR
+        else:
+            code = ErrorCode.TEMPLATE_PREFLIGHT_FAILED
         return _error_response(
             status_code=400,
-            code=ErrorCode.TEMPLATE_PREFLIGHT_FAILED,
+            code=code,
             message=str(exc),
             request_id=request_id,
+            details=details,
         )
 
     try:
@@ -232,35 +264,69 @@ async def render(request: Request, body: RenderRequest) -> JSONResponse:
     if isinstance(quality, dict) and quality.get("status") == "failed":
         return _error_response(
             status_code=400,
-            code=ErrorCode.TEMPLATE_RENDER_FAILED,
+            code=ErrorCode.VALIDATION_ERROR,
             message="内容质量状态为 failed，禁止渲染",
             request_id=request_id,
             details=quality.get("errors", []) if isinstance(quality.get("errors"), list) else [],
         )
 
+    renderer_id = body.renderer_id or body.template_id
     try:
-        manifest_path = _resolve_manifest_path(body.template_id)
+        renderer_entry = get_renderer(renderer_id) if renderer_id else None
+    except KeyError as exc:
+        return _error_response(
+            status_code=400,
+            code=ErrorCode.VALIDATION_ERROR,
+            message=str(exc),
+            request_id=request_id,
+        )
+
+    if renderer_entry is None:
+        return _error_response(
+            status_code=400,
+            code=ErrorCode.VALIDATION_ERROR,
+            message="缺少 renderer_id / template_id",
+            request_id=request_id,
+        )
+
+    try:
+        manifest_path, _ = resolve_manifest_path(renderer_id)
         contract = load_manifest(manifest_path)
-        payload = build_legacy_payload(
-            BridgeInput(
-                content_v1=body.content_v1,
-                template_type=body.template_type,
-                template_doc=contract.template_path,
+        adapter = renderer_entry.content_adapter
+        if adapter is None:
+            return _error_response(
+                status_code=500,
+                code=ErrorCode.INTERNAL_ERROR,
+                message=f"renderer {renderer_id!r} 未注册 content_adapter",
+                request_id=request_id,
             )
+        payload = adapter(
+            content_v1=body.content_v1,
+            template_type=body.template_type,
+            template_doc=contract.template_path,
         )
     except ContractError as exc:
         return _error_response(
             status_code=400,
-            code=ErrorCode.TEMPLATE_RENDER_FAILED,
+            code=ErrorCode.TEMPLATE_PREFLIGHT_FAILED,
             message=str(exc),
             request_id=request_id,
         )
     except ValueError as exc:
+        # Adapter-level validation failure: see /preflight comment.
+        details: list[Any] = [str(exc)]
+        field_path = getattr(exc, "field_path", None)
+        if field_path:
+            details.append({"field": field_path})
+            code = ErrorCode.VALIDATION_ERROR
+        else:
+            code = ErrorCode.TEMPLATE_PREFLIGHT_FAILED
         return _error_response(
             status_code=400,
-            code=ErrorCode.TEMPLATE_RENDER_FAILED,
+            code=code,
             message=str(exc),
             request_id=request_id,
+            details=details,
         )
 
     try:
@@ -275,29 +341,40 @@ async def render(request: Request, body: RenderRequest) -> JSONResponse:
             data=_sanitize_preflight_result(exc.result),
         )
 
+    factory = renderer_entry.renderer_factory
+    output_validator = renderer_entry.output_validator
+    if factory is None:
+        return _error_response(
+            status_code=500,
+            code=ErrorCode.INTERNAL_ERROR,
+            message=f"renderer {renderer_id!r} 未注册 renderer_factory",
+            request_id=request_id,
+        )
+
     with tempfile.TemporaryDirectory() as td:
         output_path = Path(td) / "output.docx"
         try:
-            renderer = TemplateRenderer(contract.template_path, payload)
-            renderer.render(output_path)
-        except Exception:
+            renderer_instance = factory(contract.template_path, payload)
+            renderer_instance.render(output_path)
+        except Exception as exc:
             return _error_response(
                 status_code=500,
                 code=ErrorCode.TEMPLATE_RENDER_FAILED,
-                message="模板渲染失败",
+                message=f"模板渲染失败：{type(exc).__name__}: {exc}",
                 request_id=request_id,
             )
 
-        validation = validate_docx_output(output_path)
-        if validation.get("status") != "ok":
-            return _error_response(
-                status_code=500,
-                code=ErrorCode.OUTPUT_VALIDATION_FAILED,
-                message="输出验收失败",
-                request_id=request_id,
-                details=validation.get("errors", []),
-                data={"validation": validation},
-            )
+        if output_validator is not None:
+            try:
+                output_validator(output_path, payload)
+            except Exception as exc:
+                return _error_response(
+                    status_code=500,
+                    code=ErrorCode.OUTPUT_VALIDATION_FAILED,
+                    message=f"输出验收失败：{exc}",
+                    request_id=request_id,
+                    details=[str(exc)],
+                )
 
         data_bytes = output_path.read_bytes()
         b64 = base64.b64encode(data_bytes).decode("ascii")

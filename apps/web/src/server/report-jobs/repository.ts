@@ -19,6 +19,13 @@ export interface CreateReportJobInput {
   outputFormat: string;
   remark?: string;
   createdById: string;
+  // v2 fields
+  profileId?: string;
+  profileVersion?: string;
+  contentSchema?: string;
+  rendererId?: string;
+  jobInputs?: Record<string, unknown>;
+  requirementsSnapshot?: Record<string, unknown>;
 }
 
 export async function createReportJob(input: CreateReportJobInput) {
@@ -38,6 +45,12 @@ export async function createReportJob(input: CreateReportJobInput) {
       remark: input.remark,
       status: "queued",
       createdById: input.createdById,
+      profileId: input.profileId,
+      profileVersion: input.profileVersion,
+      contentSchema: input.contentSchema,
+      rendererId: input.rendererId,
+      jobInputs: toPrismaJsonOptional(input.jobInputs) as unknown as Prisma.InputJsonValue | undefined,
+      requirementsSnapshot: toPrismaJsonOptional(input.requirementsSnapshot) as unknown as Prisma.InputJsonValue | undefined,
     },
   });
 }

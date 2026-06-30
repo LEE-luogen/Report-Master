@@ -123,6 +123,11 @@ model TemplateVersion {
   status         TemplateVersionStatus @default(draft)
   createdAt      DateTime             @default(now()) @map("created_at")
   publishedAt    DateTime?            @map("published_at")
+  profileId      String?              @map("profile_id")
+  profileVersion String?              @map("profile_version")
+  contentSchema  String?              @map("content_schema")
+  rendererId     String?              @map("renderer_id")
+  capability     Json?                @map("capability")
 
   template     Template     @relation(fields: [templateId], references: [id])
   currentFor   Template?    @relation("TemplateCurrentVersion")
@@ -199,8 +204,14 @@ model ReportJob {
   serviceUnit       String?         @map("service_unit")
   validCount        Int?            @map("valid_count")
   outputFormat      String          @map("output_format")
-  remark            String?
-  status            ReportJobStatus @default(draft)
+  remark              String?
+  profileId           String?         @map("profile_id")
+  profileVersion      String?         @map("profile_version")
+  contentSchema       String?         @map("content_schema")
+  rendererId          String?         @map("renderer_id")
+  jobInputs           Json?           @map("job_inputs")
+  requirementsSnapshot Json?          @map("requirements_snapshot")
+  status              ReportJobStatus @default(draft)
   contentJsonUrl    String?         @map("content_json_url")
   outputDocxUrl     String?         @map("output_docx_url")
   draftMarkdownUrl  String?         @map("draft_markdown_url")

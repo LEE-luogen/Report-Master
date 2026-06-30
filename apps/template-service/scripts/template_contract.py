@@ -36,7 +36,7 @@ SUPPORTED_SCHEMAS: frozenset[int] = frozenset({1})
 # template families are introduced; unknown values must be rejected so that
 # downstream tooling can rely on the value matching a known renderer contract.
 KNOWN_TEMPLATE_TYPES: frozenset[str] = frozenset(
-    {"patient-questionnaire-report"}
+    {"patient-questionnaire-report", "kangcai-patient-questionnaire"}
 )
 
 REQUIRED_TOP_LEVEL_FIELDS: tuple[str, ...] = (

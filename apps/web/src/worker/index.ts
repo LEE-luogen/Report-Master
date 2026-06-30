@@ -142,6 +142,7 @@ async function generateReportContentMarkdown(payload: {
   service_unit?: string;
   theme?: string;
   key_issue_question_refs?: string[];
+  profile_id?: string | null;
 }): Promise<MarkdownGenerateResult> {
   const res = await fetch(`${CONTENT_SERVICE_URL}/generate-markdown`, {
     method: "POST",
@@ -247,6 +248,7 @@ interface RepairAudit {
 async function callContentServiceGenerate(payload: {
   questionnaire: unknown;
   report_content_md: string;
+  profile_id?: string | null;
   product?: string;
   region?: string;
   survey_period?: string;
@@ -372,16 +374,43 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
       dataSource: true,
     },
   });
-
   if (!reportJob) {
     throw new Error(`Report job not found: ${reportJobId}`);
   }
 
+  // Pull routing fields explicitly to satisfy TypeScript after schema changes.
+  const profileId = reportJob.profileId;
+  const rendererId = reportJob.rendererId;
+
+  // SSE 实时事件通道：必须在 parsing 开始前创建，使「等待执行」到
+  // 「读取并解析问卷」之间的状态翻转能立即推到前端工作台。
+  // 该 emitter 由整个 pipeline 共享，并在外层 finally 统一关闭，
+  // 避免任何阶段抛错时遗留 Redis 连接。
+  const liveEmitter = new LiveStreamEmitter(reportJobId, REDIS_URL);
+  let snapshotter: DraftSnapshotter | null = null;
+  try {
+
   await updateJobStatus(reportJobId, "parsing", { startedAt: new Date() });
+
+  // ── Routing info ────────────────────────────────────────────────────────
+  await addEvent(reportJobId, "routing", "info", "路由信息", {
+    profile_id: profileId ?? null,
+    renderer_id: rendererId ?? null,
+    contract_version: profileId ? "report-job-input-v2" : "report-job-input-v1",
+  });
+
   await addEvent(reportJobId, "parse_source", "info", "开始解析数据源", {
     step_id: "parse_source",
     step_status: "started",
     display_message: "正在读取并解析问卷",
+  });
+  // 同步通过 SSE 通知前端：wait → completed、parse_source → active。
+  // 数据库事件保持为状态真源，SSE 仅负责让前端及时 refetch。
+  await liveEmitter.emit("step.updated", {
+    stepId: "parse_source",
+    status: "active",
+    message: "正在读取并解析问卷",
+    at: new Date().toISOString(),
   });
 
   // ── Step 1: Load questionnaire JSON ──────────────────────────────────────
@@ -449,6 +478,12 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
       step_status: "completed",
       display_message: "问卷解析完成",
     });
+    await liveEmitter.emit("step.updated", {
+      stepId: "parse_source",
+      status: "completed",
+      message: "问卷解析完成",
+      at: new Date().toISOString(),
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : "数据源解析失败";
     await prisma.dataSource.update({
@@ -466,6 +501,15 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
       errorMessage: message,
       timings,
     });
+    // 解析阶段失败时也需要把状态同步到前端，并显式发送 job.terminal，
+    // 让 SSE 客户端立刻停止轮询、跳到终态。
+    await liveEmitter.emit("step.updated", {
+      stepId: "parse_source",
+      status: "failed",
+      message: "读取问卷失败",
+      at: new Date().toISOString(),
+    });
+    await liveEmitter.emit("job.terminal", { status: "failed" });
     throw error;
   }
 
@@ -476,8 +520,6 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
   const streamingEnabled =
     (process.env.REPORT_WORKBENCH_STREAMING_ENABLED ?? "true").toLowerCase() !==
     "false";
-  const liveEmitter = new LiveStreamEmitter(reportJobId, REDIS_URL);
-  let snapshotter: DraftSnapshotter | null = null;
   try {
     await updateJobStatus(reportJobId, "generating_content");
     await addEvent(
@@ -522,6 +564,7 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
             service_unit: reportJob.serviceUnit ?? undefined,
             theme: reportJob.theme.name,
             key_issue_question_refs: reportJob.keyIssueQuestionRefs,
+            profile_id: profileId,
           },
           { internalToken: process.env.INTERNAL_TOKEN ?? "" },
         );
@@ -565,6 +608,7 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
         service_unit: reportJob.serviceUnit ?? undefined,
         theme: reportJob.theme.name,
         key_issue_question_refs: reportJob.keyIssueQuestionRefs,
+        profile_id: profileId,
       });
       reportContentMd = mdResult.report_content_md;
       await snapshotter.replaceFinal(reportContentMd);
@@ -628,6 +672,7 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
     const result = await callContentServiceGenerate({
       questionnaire: questionnaireJson,
       report_content_md: reportContentMd,
+      profile_id: profileId,
       product: reportJob.product.name,
       region: reportJob.region,
       survey_period: reportJob.surveyPeriod,
@@ -761,8 +806,15 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
     } catch {
       // ignore
     }
+    // 数据库事件已记录 step_status=failed，这里再通过 SSE 推一次 step.updated
+    // 让前端立刻刷新时间轴；emitter 由外层 finally 统一关闭，本处不再 close。
+    await liveEmitter.emit("step.updated", {
+      stepId: "generate_markdown",
+      status: "failed",
+      message: "报告内容生成失败",
+      at: new Date().toISOString(),
+    });
     await liveEmitter.emit("job.terminal", { status: "content_failed" });
-    await liveEmitter.close();
     throw error;
   }
 
@@ -792,34 +844,32 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
 
     const renderStart = Date.now();
 
-    // 注意：template-service 当前只支持内置模板（template_id=efficacy-v1），
-    // 通过 manifest 内置 docx 渲染；不需要传 template_docx_base64。
-    // template_type 必须命中 manifest.payload_template_types：
-    //   - "用药体验与疗效反馈"
-    //   - "依从性与用药习惯"
-    // 优先用 structured_content.meta.template_type；否则从 templateVersion.manifest 取
+    // 路由策略：
+    //   - rendererId 为空时 → 任务未配置 renderer，拒绝执行
+    //   - rendererId 有值时 → 按 renderer_id 路由到对应 renderer
+    // template_type 从 structured_content.meta.template_type 读取
+    if (!rendererId) {
+      throw new TemplateServiceError(
+        "RENDERER_NOT_CONFIGURED",
+        `任务 ${reportJobId} 未配置 rendererId，无法路由模板渲染。请确认模板版本已回填 capability 字段。`,
+      );
+    }
+
     const sc = structuredContent as { meta?: { template_type?: unknown } } | undefined;
     const templateTypeFromContent =
       sc && sc.meta && typeof sc.meta.template_type === "string"
         ? (sc.meta.template_type as string)
         : null;
-    const manifest = reportJob.templateVersion.manifest as Record<string, unknown> | null;
-    const templateTypeFromManifest =
-      manifest && typeof manifest.template_type === "string"
-        ? (manifest.template_type as string)
-        : null;
-    // Use content meta.template_type if present; otherwise fall back to the default.
-    // NOTE: templateTypeFromManifest is the template *identifier* (e.g. "patient-questionnaire-report"),
-    // NOT a payload_template_type. Do NOT use it here — the template-service preflight expects
-    // one of payload_template_types ("用药体验与疗效反馈" | "依从性与用药习惯").
     const renderTemplateType =
       templateTypeFromContent || "用药体验与疗效反馈";
 
-    const renderResult = await callTemplateServiceRender({
+    const renderPayload: Record<string, unknown> = {
       content_v1: structuredContent,
-      template_id: "efficacy-v1",
       template_type: renderTemplateType,
-    });
+      renderer_id: rendererId,
+    };
+
+    const renderResult = await callTemplateServiceRender(renderPayload);
 
     timings.render_template = (Date.now() - renderStart) / 1000;
 
@@ -837,6 +887,14 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
       step_id: "render_template",
       step_status: "completed",
       display_message: "Word 模板已生成",
+    });
+    // 与其他阶段保持一致：完成时也通过 SSE 立即推一次 step.updated，
+    // 否则前端要等到 complete 阶段的事件才会看到 render_template 翻红 → 绿。
+    await liveEmitter.emit("step.updated", {
+      stepId: "render_template",
+      status: "completed",
+      message: "Word 模板已生成",
+      at: new Date().toISOString(),
     });
   } catch (error) {
     const code = error instanceof TemplateServiceError ? error.code : "TEMPLATE_RENDER_FAILED";
@@ -856,8 +914,15 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
       errorMessage: message,
       timings,
     });
+    // 与 parse_source / generate_markdown 失败路径对称：先发 step.updated，
+    // 再发 job.terminal；emitter 由外层 finally 关闭。
+    await liveEmitter.emit("step.updated", {
+      stepId: "render_template",
+      status: "failed",
+      message: "Word 模板生成失败",
+      at: new Date().toISOString(),
+    });
     await liveEmitter.emit("job.terminal", { status: "template_failed" });
-    await liveEmitter.close();
     throw error;
   }
 
@@ -894,7 +959,11 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
     at: new Date().toISOString(),
   });
   await liveEmitter.emit("job.terminal", { status: finalStatus });
-  await liveEmitter.close();
+  } finally {
+    // 统一关闭 SSE 通道：无论 pipeline 成功、失败还是抛出未预期异常，
+    // emitter 都要被关闭，避免 Redis 连接泄漏。
+    await liveEmitter.close();
+  }
 }
 
 // ── Worker ───────────────────────────────────────────────────────────────────

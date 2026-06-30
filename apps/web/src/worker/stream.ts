@@ -189,6 +189,7 @@ export async function* streamReportContentMarkdown(
     service_unit?: string;
     theme?: string;
     key_issue_question_refs?: string[];
+    profile_id?: string | null;
   },
   options: { internalToken?: string } = {},
 ): AsyncGenerator<ContentStreamEvent, void, unknown> {

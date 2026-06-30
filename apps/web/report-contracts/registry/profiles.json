@@ -1,0 +1,14 @@
+{
+  "profiles": {
+    "fix-jlk-patient-questionnaire": {
+      "versions": {
+        "1.0.0": "profiles/fix-jlk-patient-questionnaire/v1"
+      }
+    },
+    "jiangsu-kangcai-patient-questionnaire": {
+      "versions": {
+        "1.0.0": "profiles/jiangsu-kangcai-patient-questionnaire/v1"
+      }
+    }
+  }
+}

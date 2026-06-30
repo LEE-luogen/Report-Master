@@ -5,18 +5,32 @@ import { forwardRef } from "react";
 import type {
   PreviewBlock,
   WorkbenchPreview,
+  WorkbenchTimelineStep,
 } from "@/server/report-workspace/types";
+
+import ReportGenerationLoader from "./report-generation-loader";
 
 interface ReportPreviewProps {
   preview: WorkbenchPreview;
   highlightedAnchorId: string | null;
   status: string;
+  isRunning?: boolean;
+  steps?: WorkbenchTimelineStep[];
 }
 
 const ReportPreview = forwardRef<HTMLDivElement, ReportPreviewProps>(
-  function ReportPreview({ preview, highlightedAnchorId, status }, ref) {
+  function ReportPreview(
+    { preview, highlightedAnchorId, status, isRunning = false, steps = [] },
+    ref,
+  ) {
     const isStreamingDraft =
       preview.mode === "draft" || status === "generating_content" || status === "parsing";
+
+    const shouldShowLoader =
+      isRunning &&
+      preview.blocks.length === 0 &&
+      (status === "queued" || status === "parsing" || status === "generating_content");
+
     return (
       <div
         ref={ref}
@@ -28,7 +42,9 @@ const ReportPreview = forwardRef<HTMLDivElement, ReportPreviewProps>(
             {preview.notice}
           </div>
         )}
-        {preview.blocks.length === 0 ? (
+        {shouldShowLoader ? (
+          <ReportGenerationLoader steps={steps} />
+        ) : preview.blocks.length === 0 ? (
           <EmptyPreview status={status} />
         ) : (
           <div className="w-full max-w-[960px] mx-auto px-4 sm:px-8">

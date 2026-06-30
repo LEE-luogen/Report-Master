@@ -28,6 +28,7 @@ __pycache__/
 # local storage & logs
 .storage/
 .logs/
+logs/
 
 # misc
 .DS_Store

@@ -113,6 +113,13 @@ export function startStreamClient(
     if (parsed.type === "snapshot") {
       receivedOffset = parsed.offset;
       callbacks.onDraftDelta(0, parsed.draft);
+      // SSR 时拿到的 workspace 是 Worker 启动前的快照。SSE 第一帧 snapshot
+      // 到达说明后端流通道已经就绪，立即重取一次 workspace，把 SSR 与
+      // Worker 启动之间的 step.updated 缺口补上（避免「等待执行 → 解析」
+      // 中间态丢失）。
+      void refetchWorkspace().then((ws) => {
+        if (ws && !closed) callbacks.onWorkspaceUpdate(ws);
+      });
     } else if (parsed.type === "content.delta") {
       if (parsed.offset < receivedOffset) {
         // 已收到过，跳过；不抛错

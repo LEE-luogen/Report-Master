@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "template_id": "kangcai-v1",
+  "template_type": "kangcai-patient-questionnaire",
+  "template_file": "template.docx",
+  "renderer": "scripts.kangcai_renderer:KangcaiRenderer",
+  "description": "江苏康彩患者问卷报告模板；使用原型块克隆渲染方式",
+  "profile_id": "jiangsu-kangcai-patient-questionnaire",
+  "renderer_id": "kangcai-docx-v1",
+  "payload_template_types": [
+    "江苏康彩患者问卷调研"
+  ],
+  "required_payload_paths": [
+    "meta.product",
+    "meta.region",
+    "meta.survey_period_display",
+    "meta.sample_size",
+    "report_meta.theme",
+    "report_meta.brand",
+    "overview",
+    "background",
+    "objectives",
+    "dimensions",
+    "summary.overall",
+    "summary.strengths",
+    "summary.gaps",
+    "summary.recommendations",
+    "summary.outlook"
+  ],
+  "payload_path_types": {
+    "background": "list",
+    "objectives": "list",
+    "dimensions": "list",
+    "summary.strengths": "list",
+    "summary.gaps": "list",
+    "summary.recommendations": "list",
+    "summary.outlook": "list"
+  },
+  "required_singletons": [
+    "{{block.overview}}",
+    "{{block.background}}",
+    "{{block.objectives}}",
+    "{{repeat.dimensions}}",
+    "{{block.summary.overall}}",
+    "{{block.summary.strengths}}",
+    "{{block.summary.gaps}}",
+    "{{block.summary.recommendations}}",
+    "{{block.summary.outlook}}"
+  ],
+  "optional_singletons": [],
+  "field_placeholders": [
+    "{{field.report_meta.theme}}",
+    "{{field.report_meta.brand}}",
+    "{{field.report_meta.service_provider}}",
+    "{{field.meta.product}}",
+    "{{field.meta.region}}",
+    "{{field.meta.survey_period_display}}",
+    "{{field.meta.sample_size}}"
+  ],
+  "repeat_bookmarks": {
+    "{{repeat.dimensions}}": "tpl_dimensions"
+  },
+  "prototype_blocks": {
+    "dimension": "tpl_dimension_block",
+    "question": "tpl_question_block",
+    "table": "tpl_table_block"
+  },
+  "required_parts": [],
+  "notes": [
+    "Kangcai template uses prototype block cloning for dimensions and questions.",
+    "No charts required - tables and text only."
+  ]
+}

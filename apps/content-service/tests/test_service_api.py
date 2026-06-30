@@ -559,6 +559,352 @@ class B2TargetBandAndCleanedCountTest(unittest.TestCase):
         self.assertIsNone(clean_hit, msg=f"合规文本不应命中任何禁用模式，但命中了 {clean_hit}")
 
 
+# ───────────────────────── Profile 路由测试 ─────────────────────────
+
+def kangcai_questionnaire():
+    """Minimal questionnaire suitable for Kangcai profile."""
+    return {
+        "question_count": 3,
+        "questions": [
+            {
+                "number": 1,
+                "question": "您对心达康胶囊的整体满意度如何？",
+                "total": "100",
+                "options": [
+                    {"label": "A", "text": "非常满意", "count": "45", "pct": "45%"},
+                    {"label": "B", "text": "满意", "count": "35", "pct": "35%"},
+                    {"label": "C", "text": "一般", "count": "15", "pct": "15%"},
+                    {"label": "D", "text": "不满意", "count": "5", "pct": "5%"},
+                ],
+            },
+            {
+                "number": 2,
+                "question": "您是否愿意继续服用心达康胶囊？",
+                "total": "100",
+                "options": [
+                    {"label": "A", "text": "愿意", "count": "80", "pct": "80%"},
+                    {"label": "B", "text": "不愿意", "count": "20", "pct": "20%"},
+                ],
+            },
+            {
+                "number": 3,
+                "question": "您对用药指导的清晰度评价如何？",
+                "total": "100",
+                "options": [
+                    {"label": "A", "text": "清晰", "count": "70", "pct": "70%"},
+                    {"label": "B", "text": "一般", "count": "25", "pct": "25%"},
+                    {"label": "C", "text": "不清晰", "count": "5", "pct": "5%"},
+                ],
+            },
+        ],
+    }
+
+
+def kangcai_markdown():
+    """Minimal markdown without key_issue_question_refs for Kangcai profile."""
+    return """---
+product: 心达康胶囊
+region: 安徽省
+survey_period: 2026年5月
+---
+
+## 前言
+
+本报告旨在分析心达康胶囊患者用药体验。
+
+## 项目背景
+
+本次调研覆盖安徽省，调研时间为2026年5月。
+
+## 项目开展情况
+
+共收集有效问卷100份。
+
+## 问卷说明
+
+问卷包含3道题目，涵盖满意度、用药意愿和指导清晰度。
+
+## 问卷结果分析
+
+### 4.1 满意度分析
+
+#### 4.1.1 总体满意度
+
+45%的患者表示非常满意，35%表示满意。
+
+### 4.2 用药意愿分析
+
+#### 4.2.1 继续用药意愿
+
+80%的患者愿意继续服用心达康胶囊。
+
+### 4.3 指导清晰度分析
+
+#### 4.3.1 指导清晰度评价
+
+70%的患者认为用药指导清晰。
+
+## 调研结果总结
+
+### 5.1 重点问题分析
+
+患者对心达康胶囊整体满意度较高。
+
+### 5.2 调研结果总结
+
+综合分析，患者用药体验良好。
+
+### 5.3 建议
+
+基于调研结果，建议持续优化用药指导和患者教育。
+"""
+
+
+class ProfileRoutingTest(unittest.TestCase):
+    """Verify profile-specific preflight and producer routing in /generate."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.client = TestClient(app)
+
+    def test_kangcai_generate_without_key_issues_returns_200(self) -> None:
+        """康彩 /generate 不应要求 key_issue_question_refs，应返回 200。"""
+        resp = self.client.post(
+            "/generate",
+            json={
+                "questionnaire": kangcai_questionnaire(),
+                "report_content_md": kangcai_markdown(),
+                "profile_id": "jiangsu-kangcai-patient-questionnaire",
+                "product": "心达康胶囊",
+                "region": "安徽省",
+                "survey_period": "2026年5月",
+                "sample_size": 100,
+            },
+        )
+        self.assertEqual(resp.status_code, 200, msg=resp.text)
+        body = resp.json()
+        self.assertIn("data", body)
+        sc = body["data"]
+        self.assertEqual(sc["profile_id"], "jiangsu-kangcai-patient-questionnaire")
+        self.assertEqual(sc["content_schema"], "jiangsu-kangcai-content-v1")
+        self.assertEqual(sc["contract_version"], "report-content-envelope-v1")
+
+    def test_fix_jlk_generate_missing_key_issues_returns_400(self) -> None:
+        """Fix-JLK /generate 缺少两道重点问题时仍应返回 400。"""
+        resp = self.client.post(
+            "/generate",
+            json={
+                "questionnaire": kangcai_questionnaire(),
+                "report_content_md": kangcai_markdown(),
+                "profile_id": "fix-jlk-patient-questionnaire",
+                "product": "心达康胶囊",
+                "region": "安徽省",
+                "survey_period": "2026年5月",
+                "sample_size": 100,
+            },
+        )
+        self.assertEqual(resp.status_code, 400, msg=resp.text)
+        body = resp.json()
+        self.assertEqual(body["error"]["code"], "CONTENT_PREFLIGHT_FAILED")
+
+    def test_kangcai_preflight_does_not_call_fix_jlk_preflight(self) -> None:
+        """康彩 /preflight 不应检查 Fix-JLK 的 key_issue_question_refs。"""
+        resp = self.client.post(
+            "/preflight",
+            json={
+                "questionnaire": kangcai_questionnaire(),
+                "report_content_md": kangcai_markdown(),
+                "profile_id": "jiangsu-kangcai-patient-questionnaire",
+            },
+        )
+        self.assertEqual(resp.status_code, 200, msg=resp.text)
+        body = resp.json()
+        self.assertEqual(body["data"]["status"], "passed")
+        # 不应出现 Fix-JLK 特有的 key_issue_question_refs 错误
+        codes = {e.get("code") for e in body["data"].get("errors_structured", [])}
+        self.assertNotIn("MISSING_METADATA", codes)
+
+    def test_unknown_profile_returns_validation_error(self) -> None:
+        """未知 Profile 在任何生成开始前返回稳定的 VALIDATION_ERROR。"""
+        resp = self.client.post(
+            "/generate",
+            json={
+                "questionnaire": kangcai_questionnaire(),
+                "report_content_md": kangcai_markdown(),
+                "profile_id": "unknown-profile",
+            },
+        )
+        self.assertEqual(resp.status_code, 400, msg=resp.text)
+        body = resp.json()
+        self.assertEqual(body["error"]["code"], "VALIDATION_ERROR")
+
+    def test_unknown_profile_in_preflight_returns_400_not_500(self) -> None:
+        """未知 Profile 的 /preflight 必须返回 400 VALIDATION_ERROR，不能泄漏 500。"""
+        resp = self.client.post(
+            "/preflight",
+            json={
+                "questionnaire": kangcai_questionnaire(),
+                "report_content_md": kangcai_markdown(),
+                "profile_id": "unknown-profile",
+            },
+        )
+        self.assertEqual(resp.status_code, 400, msg=resp.text)
+        body = resp.json()
+        self.assertEqual(body["error"]["code"], "VALIDATION_ERROR")
+
+    def test_kangcai_markdown_routes_to_kangcai_generator(self) -> None:
+        """康彩 /generate-markdown 必须路由到康彩 markdown_generator，
+        不能回退到 Fix-JLK 公共生成器。"""
+        import profiles.kangcai.producer as kc_mod
+        import scripts.generate_markdown as gm
+
+        kangcai_calls: list[dict] = []
+        legacy_calls: list[dict] = []
+
+        def fake_kangcai_md(questionnaire, **kwargs):
+            kangcai_calls.append({"questionnaire": questionnaire, **kwargs})
+            return "---\nproduct: 心达康胶囊\nregion: 安徽省\n---\n\n## 前言\n康彩专属生成器。"
+
+        def fake_legacy_md(*args, **kwargs):
+            legacy_calls.append(kwargs)
+            return "LEGACY_FIX_JLK_MARKDOWN"
+
+        original_kangcai = kc_mod._kangcai_generate_markdown
+        original_legacy = gm.generate_report_content_markdown
+        kc_mod._kangcai_generate_markdown = fake_kangcai_md
+        gm.generate_report_content_markdown = fake_legacy_md
+        # 同时打补丁 app 模块的导入引用
+        import app as app_module
+        original_app_legacy = app_module.generate_report_content_markdown
+        app_module.generate_report_content_markdown = fake_legacy_md
+        try:
+            resp = self.client.post(
+                "/generate-markdown",
+                json={
+                    "questionnaire": kangcai_questionnaire(),
+                    "product": "心达康胶囊",
+                    "region": "安徽省",
+                    "survey_period": "2026年5月",
+                    "sample_size": 100,
+                    "profile_id": "jiangsu-kangcai-patient-questionnaire",
+                },
+            )
+        finally:
+            kc_mod._kangcai_generate_markdown = original_kangcai
+            gm.generate_report_content_markdown = original_legacy
+            app_module.generate_report_content_markdown = original_app_legacy
+
+        self.assertEqual(resp.status_code, 200, msg=resp.text)
+        self.assertEqual(len(kangcai_calls), 1)
+        self.assertEqual(len(legacy_calls), 0)
+        md = resp.json()["data"]["report_content_md"]
+        self.assertIn("康彩专属生成器", md)
+        self.assertNotIn("LEGACY_FIX_JLK_MARKDOWN", md)
+
+    def test_kangcai_markdown_stream_routes_to_kangcai_generator(self) -> None:
+        """康彩 /generate-markdown-stream 必须使用康彩流式生成器。"""
+        import profiles.kangcai.producer as kc_mod
+        import scripts.generate_markdown as gm
+
+        kangcai_stream_calls: list[dict] = []
+        legacy_stream_calls: list[dict] = []
+
+        def fake_kangcai_stream(questionnaire, **kwargs):
+            kangcai_stream_calls.append({"questionnaire": questionnaire, **kwargs})
+            yield ("delta", "## 前言\n康彩")
+            yield ("delta", "流式生成。")
+            yield ("completed", "---\nproduct: 心达康胶囊\n---\n\n## 前言\n康彩流式生成。")
+
+        def fake_legacy_stream(*args, **kwargs):
+            legacy_stream_calls.append(kwargs)
+            yield ("delta", "LEGACY")
+            yield ("completed", "LEGACY_FIX_JLK_STREAM")
+
+        original_kangcai_stream = kc_mod._kangcai_stream_markdown
+        original_legacy_stream = gm.stream_report_content_markdown
+        kc_mod._kangcai_stream_markdown = fake_kangcai_stream
+        gm.stream_report_content_markdown = fake_legacy_stream
+        import app as app_module
+        original_app_legacy = app_module.stream_report_content_markdown
+        app_module.stream_report_content_markdown = fake_legacy_stream
+        try:
+            with self.client.stream(
+                "POST",
+                "/generate-markdown-stream",
+                json={
+                    "questionnaire": kangcai_questionnaire(),
+                    "product": "心达康胶囊",
+                    "region": "安徽省",
+                    "survey_period": "2026年5月",
+                    "sample_size": 100,
+                    "profile_id": "jiangsu-kangcai-patient-questionnaire",
+                },
+            ) as resp:
+                self.assertEqual(resp.status_code, 200)
+                body_lines = [line for line in resp.iter_lines() if line]
+        finally:
+            kc_mod._kangcai_stream_markdown = original_kangcai_stream
+            gm.stream_report_content_markdown = original_legacy_stream
+            app_module.stream_report_content_markdown = original_app_legacy
+
+        self.assertEqual(len(kangcai_stream_calls), 1)
+        self.assertEqual(len(legacy_stream_calls), 0)
+        events = [json.loads(line) for line in body_lines]
+        types = [e["type"] for e in events]
+        self.assertIn("content.delta", types)
+        self.assertIn("content.completed", types)
+        completed = next(e for e in events if e["type"] == "content.completed")
+        self.assertIn("康彩流式生成", completed["content"])
+        self.assertNotIn("LEGACY_FIX_JLK_STREAM", completed["content"])
+
+    def test_kangcai_markdown_stream_uses_stream_generator_not_sync(self) -> None:
+        """康彩流式接口应优先使用 markdown_stream_generator 产生 delta，
+        而不是从 sync markdown_generator 拿到完整字符串后只发 completed。"""
+        import profiles.kangcai.producer as kc_mod
+
+        sync_calls: list[dict] = []
+
+        def fake_sync(questionnaire, **kwargs):
+            sync_calls.append(kwargs)
+            return "SYNC_RESULT"
+
+        original_sync = kc_mod._kangcai_generate_markdown
+        kc_mod._kangcai_generate_markdown = fake_sync
+
+        def fake_stream(questionnaire, **kwargs):
+            yield ("delta", "第一块。")
+            yield ("delta", "第二块。")
+            yield ("completed", "FINAL_CONTENT")
+
+        original_stream = kc_mod._kangcai_stream_markdown
+        kc_mod._kangcai_stream_markdown = fake_stream
+        try:
+            with self.client.stream(
+                "POST",
+                "/generate-markdown-stream",
+                json={
+                    "questionnaire": kangcai_questionnaire(),
+                    "product": "心达康胶囊",
+                    "region": "安徽省",
+                    "survey_period": "2026年5月",
+                    "sample_size": 100,
+                    "profile_id": "jiangsu-kangcai-patient-questionnaire",
+                },
+            ) as resp:
+                body_lines = [line for line in resp.iter_lines() if line]
+        finally:
+            kc_mod._kangcai_generate_markdown = original_sync
+            kc_mod._kangcai_stream_markdown = original_stream
+
+        self.assertEqual(len(sync_calls), 0, "stream 接口不应回退到 sync 生成器")
+        events = [json.loads(line) for line in body_lines]
+        deltas = [e for e in events if e["type"] == "content.delta"]
+        completed = [e for e in events if e["type"] == "content.completed"]
+        self.assertGreaterEqual(len(deltas), 2)
+        self.assertEqual(len(completed), 1)
+        self.assertEqual(completed[0]["content"], "FINAL_CONTENT")
+
+
 # ───────────────────────── P2 端到端回归测试（已移除）─────────────────────────
 # 根据新方案，P2 LLM rewrite 阶段已从主流程移除。
 # 内容质量问题不再阻断生成，而是记录为 warnings。

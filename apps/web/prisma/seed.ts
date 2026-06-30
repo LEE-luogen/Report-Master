@@ -14,6 +14,14 @@ const DEFAULT_TEMPLATE_SOURCE = resolve(
 );
 const DEFAULT_TEMPLATE_ID = "tpl-efficacy-default";
 const DEFAULT_TEMPLATE_VERSION_ID = "tplver-efficacy-default-v1";
+
+const KANGCAI_TEMPLATE_SOURCE = resolve(
+  __dirname,
+  "../../template-service/templates/kangcai/template.docx",
+);
+const KANGCAI_TEMPLATE_ID = "tpl-kangcai-v1";
+const KANGCAI_TEMPLATE_VERSION_ID = "tplver-kangcai-v1";
+
 const DIMENSION_LIBRARY_SOURCE = resolve(
   __dirname,
   "../../content-service/data/dimension_library.json",
@@ -160,20 +168,21 @@ async function seedDefaultTemplate() {
     return;
   }
 
-  const existing = await prisma.template.findUnique({
+  const existingTpl = await prisma.template.findUnique({
     where: { id: DEFAULT_TEMPLATE_ID },
   });
-  if (existing) {
-    console.log(`  Default template already exists: ${DEFAULT_TEMPLATE_ID}`);
-    return;
-  }
+  const existingTplVer = await prisma.templateVersion.findUnique({
+    where: { id: DEFAULT_TEMPLATE_VERSION_ID },
+  });
 
-  // 拷贝模板文件到 STORAGE_ROOT/templates/
+  // 拷贝模板文件到 STORAGE_ROOT/templates/（即使模板已存在也要确保文件可用）
   const storageRoot = getStorageRoot();
   const targetDir = join(storageRoot, "templates");
   await mkdir(targetDir, { recursive: true });
   const targetPath = join(targetDir, `${DEFAULT_TEMPLATE_ID}-v1.docx`);
-  await copyFile(DEFAULT_TEMPLATE_SOURCE, targetPath);
+  if (!(await exists(targetPath)) && (await exists(DEFAULT_TEMPLATE_SOURCE))) {
+    await copyFile(DEFAULT_TEMPLATE_SOURCE, targetPath);
+  }
 
   // 调用 template-service /scan 拿到 24 个占位符
   const templateServiceUrl = process.env.TEMPLATE_SERVICE_URL;
@@ -210,9 +219,53 @@ async function seedDefaultTemplate() {
     console.warn(`  TEMPLATE_SERVICE_URL not set, skip placeholder scan`);
   }
 
-  // Template record
-  await prisma.template.create({
-    data: {
+  // Defensive capability for existing template — always use the latest known capability
+  const defaultCapability = {
+    template_id: "efficacy-v1",
+    template_version: "1.0.0",
+    accepts: {
+      profile_id: "fix-jlk-patient-questionnaire",
+      profile_version_range: ">=1.0.0,<2.0.0",
+      content_schema: "fix-jlk-content-v1",
+    },
+    renderer_id: "fix-jlk-efficacy-docx-v1",
+    required_fields: [
+      "overview", "background", "objectives",
+      "dimensions", "dimensions.questions.table",
+      "dimensions.questions.insights",
+      "summary.overall", "summary.strengths",
+      "summary.gaps", "summary.recommendations",
+      "summary.outlook", "key_issue_items", "attachments",
+    ],
+    required_content_paths: [
+      "/content/overview", "/content/background", "/content/objectives",
+      "/content/dimensions", "/content/summary",
+    ],
+    input_requirements: [
+      {
+        key: "key_issue_question_refs",
+        type: "question_refs",
+        required: true,
+        min_items: 2,
+        max_items: 2,
+      },
+    ],
+    supported_chart_types: ["pie", "bar"],
+    required_template_parts: [
+      "cover_textboxes", "prototype_library", "dimension_repeat_anchor",
+    ],
+    description: "Fix-JLK 患者问卷报告模板；基于 efficacy-v1 渲染器",
+  };
+
+  // Template record — upsert so we can fill routing fields even when it already exists
+  await prisma.template.upsert({
+    where: { id: DEFAULT_TEMPLATE_ID },
+    update: {
+      name: "患者问卷报告默认模板",
+      description: "系统内置的患者问卷报告模板，支持「用药体验与疗效反馈」「依从性与用药习惯」两类主题。",
+      status: "published",
+    },
+    create: {
       id: DEFAULT_TEMPLATE_ID,
       name: "患者问卷报告默认模板",
       description: "系统内置的患者问卷报告模板，支持「用药体验与疗效反馈」「依从性与用药习惯」两类主题。",
@@ -221,9 +274,29 @@ async function seedDefaultTemplate() {
     },
   });
 
-  // TemplateVersion record
-  await prisma.templateVersion.create({
-    data: {
+  // TemplateVersion record — upsert to fill routing fields on re-run
+  await prisma.templateVersion.upsert({
+    where: { id: DEFAULT_TEMPLATE_VERSION_ID },
+    update: {
+      fileUrl: `file://${targetPath}`,
+      manifest: (scanManifest ?? {
+        template_id: "efficacy-v1",
+        template_type: "patient-questionnaire-report",
+        source: "builtin",
+      }) as never,
+      placeholderSchema: {
+        contract_version: "template-placeholder-v1",
+        template_type: "patient-questionnaire-report",
+        placeholders: scannedPlaceholders,
+      } as never,
+      // Fill routing fields on re-run
+      profileId: "fix-jlk-patient-questionnaire",
+      profileVersion: "1.0.0",
+      contentSchema: "fix-jlk-content-v1",
+      rendererId: "fix-jlk-efficacy-docx-v1",
+      capability: defaultCapability as never,
+    },
+    create: {
       id: DEFAULT_TEMPLATE_VERSION_ID,
       templateId: DEFAULT_TEMPLATE_ID,
       version: 1,
@@ -241,6 +314,11 @@ async function seedDefaultTemplate() {
         template_type: "patient-questionnaire-report",
         placeholders: scannedPlaceholders,
       } as never,
+      profileId: "fix-jlk-patient-questionnaire",
+      profileVersion: "1.0.0",
+      contentSchema: "fix-jlk-content-v1",
+      rendererId: "fix-jlk-efficacy-docx-v1",
+      capability: defaultCapability as never,
     },
   });
 
@@ -250,8 +328,12 @@ async function seedDefaultTemplate() {
     data: { currentVersionId: DEFAULT_TEMPLATE_VERSION_ID },
   });
 
-  // 写入 Placeholder 行
+  // 写入 Placeholder 行（idempotent via upsert-like delete-then-create）
   if (scannedPlaceholders.length > 0) {
+    // 先删除旧的占位符再写入，保证幂等
+    await prisma.placeholder.deleteMany({
+      where: { templateVersionId: DEFAULT_TEMPLATE_VERSION_ID },
+    });
     for (const p of scannedPlaceholders) {
       await prisma.placeholder.create({
         data: {
@@ -267,7 +349,289 @@ async function seedDefaultTemplate() {
     }
   }
 
-  console.log(`  Default template: ${DEFAULT_TEMPLATE_ID} (file://${targetPath}, ${scannedPlaceholders.length} placeholders)`);
+  const actionLabel = existingTplVer ? "updated" : "created";
+  console.log(`  Default template: ${DEFAULT_TEMPLATE_ID} (${actionLabel}, ${scannedPlaceholders.length} placeholders)`);
+}
+
+async function seedKangcaiTemplate() {
+  if (!(await exists(KANGCAI_TEMPLATE_SOURCE))) {
+    console.warn(`  Kangcai template source not found, skip: ${KANGCAI_TEMPLATE_SOURCE}`);
+    return;
+  }
+
+  const existingTplVer = await prisma.templateVersion.findUnique({
+    where: { id: KANGCAI_TEMPLATE_VERSION_ID },
+  });
+
+  // Copy template file to STORAGE_ROOT/templates/
+  const storageRoot = getStorageRoot();
+  const targetDir = join(storageRoot, "templates");
+  await mkdir(targetDir, { recursive: true });
+  const targetPath = join(targetDir, `${KANGCAI_TEMPLATE_ID}-v1.docx`);
+  if (!(await exists(targetPath)) && (await exists(KANGCAI_TEMPLATE_SOURCE))) {
+    await copyFile(KANGCAI_TEMPLATE_SOURCE, targetPath);
+  }
+
+  // Scan via template-service using the kangcai renderer
+  const templateServiceUrl = process.env.TEMPLATE_SERVICE_URL;
+  type ScanPlaceholder = {
+    key: string;
+    type: string;
+    occurrences: number;
+    binding_path?: string;
+    required?: boolean;
+    fallback_policy?: string;
+  };
+  let scannedPlaceholders: ScanPlaceholder[] = [];
+  let scanManifest: Record<string, unknown> | null = null;
+  if (templateServiceUrl) {
+    try {
+      const res = await fetch(`${templateServiceUrl}/scan`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ renderer_id: "kangcai-docx-v1", template_version: "1" }),
+      });
+      const data = (await res.json()) as { data?: { placeholders?: ScanPlaceholder[] } & Record<string, unknown> };
+      if (res.ok && data.data?.placeholders) {
+        scannedPlaceholders = data.data.placeholders;
+        scanManifest = data.data;
+        console.log(`  Scanned ${scannedPlaceholders.length} placeholders from Kangcai template`);
+      } else {
+        console.warn(`  template-service /scan for Kangcai returned ${res.status}; placeholders left empty`);
+      }
+    } catch (err) {
+      console.warn(`  template-service /scan unreachable, Kangcai placeholders left empty: ${err instanceof Error ? err.message : err}`);
+    }
+  } else {
+    console.warn(`  TEMPLATE_SERVICE_URL not set, skip Kangcai placeholder scan`);
+  }
+
+  const kangcaiCapability = {
+    template_id: "kangcai-patient-v1",
+    template_version: "1.0.0",
+    accepts: {
+      profile_id: "jiangsu-kangcai-patient-questionnaire",
+      profile_version_range: ">=1.0.0,<2.0.0",
+      content_schema: "jiangsu-kangcai-content-v1",
+    },
+    renderer_id: "kangcai-docx-v1",
+    required_fields: [
+      "overview", "background", "objectives", "dimensions",
+      "dimensions.questions.table", "dimensions.questions.insights",
+      "summary.overall", "summary.strengths", "summary.gaps",
+      "summary.recommendations", "summary.outlook",
+    ],
+    required_content_paths: [
+      "/content/overview", "/content/background", "/content/objectives",
+      "/content/dimensions", "/content/summary",
+    ],
+    input_requirements: [
+      {
+        key: "key_issue_question_refs",
+        type: "question_refs",
+        required: false,
+        min_items: 0,
+        max_items: 0,
+      },
+    ],
+    supported_chart_types: [],
+    required_template_parts: [
+      "cover_textboxes", "prototype_library", "dimension_repeat_anchor",
+    ],
+    description: "江苏康彩患者问卷报告模板；使用原型块克隆渲染方式",
+  };
+
+  await prisma.template.upsert({
+    where: { id: KANGCAI_TEMPLATE_ID },
+    update: {
+      name: "江苏康彩患者问卷报告模板",
+      description: "江苏康彩患者问卷调研分析报告模板，不含重点问题与图表。",
+      status: "published",
+    },
+    create: {
+      id: KANGCAI_TEMPLATE_ID,
+      name: "江苏康彩患者问卷报告模板",
+      description: "江苏康彩患者问卷调研分析报告模板，不含重点问题与图表。",
+      status: "published",
+      createdById: DEV_USER_ID,
+    },
+  });
+
+  await prisma.templateVersion.upsert({
+    where: { id: KANGCAI_TEMPLATE_VERSION_ID },
+    update: {
+      fileUrl: `file://${targetPath}`,
+      manifest: (scanManifest ?? {
+        template_id: "kangcai-v1",
+        template_type: "kangcai-patient-questionnaire",
+        source: "builtin",
+      }) as never,
+      placeholderSchema: {
+        contract_version: "template-placeholder-v1",
+        template_type: "kangcai-patient-questionnaire",
+        placeholders: scannedPlaceholders,
+      } as never,
+      profileId: "jiangsu-kangcai-patient-questionnaire",
+      profileVersion: "1.0.0",
+      contentSchema: "jiangsu-kangcai-content-v1",
+      rendererId: "kangcai-docx-v1",
+      capability: kangcaiCapability as never,
+    },
+    create: {
+      id: KANGCAI_TEMPLATE_VERSION_ID,
+      templateId: KANGCAI_TEMPLATE_ID,
+      version: 1,
+      fileUrl: `file://${targetPath}`,
+      status: "published",
+      preflightStatus: "passed",
+      publishedAt: new Date(),
+      manifest: (scanManifest ?? {
+        template_id: "kangcai-v1",
+        template_type: "kangcai-patient-questionnaire",
+        source: "builtin",
+      }) as never,
+      placeholderSchema: {
+        contract_version: "template-placeholder-v1",
+        template_type: "kangcai-patient-questionnaire",
+        placeholders: scannedPlaceholders,
+      } as never,
+      profileId: "jiangsu-kangcai-patient-questionnaire",
+      profileVersion: "1.0.0",
+      contentSchema: "jiangsu-kangcai-content-v1",
+      rendererId: "kangcai-docx-v1",
+      capability: kangcaiCapability as never,
+    },
+  });
+
+  await prisma.template.update({
+    where: { id: KANGCAI_TEMPLATE_ID },
+    data: { currentVersionId: KANGCAI_TEMPLATE_VERSION_ID },
+  });
+
+  if (scannedPlaceholders.length > 0) {
+    await prisma.placeholder.deleteMany({
+      where: { templateVersionId: KANGCAI_TEMPLATE_VERSION_ID },
+    });
+    for (const p of scannedPlaceholders) {
+      await prisma.placeholder.create({
+        data: {
+          templateVersionId: KANGCAI_TEMPLATE_VERSION_ID,
+          key: p.key,
+          type: p.type,
+          occurrences: p.occurrences ?? 1,
+          required: p.required ?? false,
+          bindingPath: p.binding_path ?? null,
+          fallbackPolicy: p.fallback_policy ?? "fail",
+        },
+      });
+    }
+  }
+
+  const actionLabel = existingTplVer ? "updated" : "created";
+  console.log(`  Kangcai template: ${KANGCAI_TEMPLATE_ID} (${actionLabel}, ${scannedPlaceholders.length} placeholders)`);
+}
+
+async function backfillMissingCapabilities() {
+  // Any published template version that still lacks capability gets a safe
+  // fallback so that the UI can display it. We infer the profile from the file
+  // name; everything else defaults to the Fix-JLK capability.
+  const published = await prisma.templateVersion.findMany({
+    where: { status: "published" },
+  });
+  const versions = published.filter((v) => v.capability === null);
+
+  if (versions.length === 0) return;
+
+  const fixJlkCapability = {
+    template_id: "efficacy-v1",
+    template_version: "1.0.0",
+    accepts: {
+      profile_id: "fix-jlk-patient-questionnaire",
+      profile_version_range: ">=1.0.0,<2.0.0",
+      content_schema: "fix-jlk-content-v1",
+    },
+    renderer_id: "fix-jlk-efficacy-docx-v1",
+    required_fields: [
+      "overview", "background", "objectives",
+      "dimensions", "dimensions.questions.table",
+      "dimensions.questions.insights",
+      "summary.overall", "summary.strengths",
+      "summary.gaps", "summary.recommendations",
+      "summary.outlook", "key_issue_items", "attachments",
+    ],
+    required_content_paths: [
+      "/content/overview", "/content/background", "/content/objectives",
+      "/content/dimensions", "/content/summary",
+    ],
+    input_requirements: [
+      {
+        key: "key_issue_question_refs",
+        type: "question_refs",
+        required: true,
+        min_items: 2,
+        max_items: 2,
+      },
+    ],
+    supported_chart_types: ["pie", "bar"],
+    required_template_parts: [
+      "cover_textboxes", "prototype_library", "dimension_repeat_anchor",
+    ],
+    description: "Fix-JLK 患者问卷报告模板；基于 efficacy-v1 渲染器",
+  };
+
+  const kangcaiCapability = {
+    template_id: "kangcai-patient-v1",
+    template_version: "1.0.0",
+    accepts: {
+      profile_id: "jiangsu-kangcai-patient-questionnaire",
+      profile_version_range: ">=1.0.0,<2.0.0",
+      content_schema: "jiangsu-kangcai-content-v1",
+    },
+    renderer_id: "kangcai-docx-v1",
+    required_fields: [
+      "overview", "background", "objectives", "dimensions",
+      "dimensions.questions.table", "dimensions.questions.insights",
+      "summary.overall", "summary.strengths", "summary.gaps",
+      "summary.recommendations", "summary.outlook",
+    ],
+    required_content_paths: [
+      "/content/overview", "/content/background", "/content/objectives",
+      "/content/dimensions", "/content/summary",
+    ],
+    input_requirements: [
+      {
+        key: "key_issue_question_refs",
+        type: "question_refs",
+        required: false,
+        min_items: 0,
+        max_items: 0,
+      },
+    ],
+    supported_chart_types: [],
+    required_template_parts: [
+      "cover_textboxes", "prototype_library", "dimension_repeat_anchor",
+    ],
+    description: "江苏康彩患者问卷报告模板；使用原型块克隆渲染方式",
+  };
+
+  for (const v of versions) {
+    const isKangcai =
+      v.fileUrl.toLowerCase().includes("kangcai") ||
+      (v.manifest as Record<string, unknown> | null)?.template_id === "kangcai-v1";
+    const cap = isKangcai ? kangcaiCapability : fixJlkCapability;
+    await prisma.templateVersion.update({
+      where: { id: v.id },
+      data: {
+        profileId: cap.accepts.profile_id,
+        profileVersion: "1.0.0",
+        contentSchema: cap.accepts.content_schema,
+        rendererId: cap.renderer_id,
+        capability: cap as never,
+      },
+    });
+  }
+
+  console.log(`  Backfilled capabilities for ${versions.length} published template version(s)`);
 }
 
 async function main() {
@@ -381,6 +745,8 @@ async function main() {
   }
 
   await seedDefaultTemplate();
+  await seedKangcaiTemplate();
+  await backfillMissingCapabilities();
 
   console.log("Seed complete.");
 }

@@ -58,6 +58,9 @@ from scripts.llm_client import (  # noqa: E402
 )
 from scripts.error_codes import RepairFailureCode  # noqa: E402
 from scripts.error_codes import ErrorCode as ErrorCodeClass, ErrorSeverity, get_error_severity  # noqa: E402
+from scripts.profile_registry import get_producer, get_preflight, get_profile, list_profiles  # noqa: E402
+import profiles.fix_jlk.producer  # noqa: E402 — triggers profile registration
+import profiles.kangcai.producer  # noqa: E402 — triggers kangcai profile registration
 
 
 logger = logging.getLogger("content_service")
@@ -89,10 +92,12 @@ class GenerateRequest(BaseModel):
 
     report_content_md 是 AI 生成的草稿 markdown（含 YAML frontmatter）。
     meta_overrides 用于业务侧覆盖 product/region/survey_period 等可选字段。
+    profile_id 用于路由到指定的 content producer；为空时走默认流程。
     """
 
     questionnaire: QuestionnairePayload
     report_content_md: str = Field(..., min_length=1)
+    profile_id: str | None = None
     product: str | None = None
     region: str | None = None
     survey_period: str | None = None
@@ -105,6 +110,9 @@ class GenerateRequest(BaseModel):
 class PreflightRequest(BaseModel):
     questionnaire: QuestionnairePayload
     report_content_md: str = Field(..., min_length=1)
+    profile_id: str | None = None
+    sample_size: int | None = Field(default=None, ge=1)
+    survey_period: str | None = None
 
 
 class GenerateFromQuestionnaireRequest(BaseModel):
@@ -134,6 +142,7 @@ class GenerateMarkdownRequest(BaseModel):
     """使用 AI 生成 report_content.md。
 
     接收问卷数据和元数据，调用 OpenAI 生成符合 SKILL.md 契约的 markdown。
+    profile_id 用于路由到 profile 专属的 markdown 生成器。
     """
 
     questionnaire: QuestionnairePayload
@@ -144,6 +153,7 @@ class GenerateMarkdownRequest(BaseModel):
     service_unit: str | None = None
     theme: str | None = None
     key_issue_question_refs: list[str] | None = None
+    profile_id: str | None = None
 
 
 # ──────────────────────────── 错误码常量 ────────────────────────────
@@ -244,31 +254,58 @@ def _error_response(
     )
 
 
+def _parse_markdown(markdown_text: str) -> tuple[dict, dict]:
+    """把 markdown 字符串落到临时文件并复用 parse_markdown_content。
+
+    parse_markdown_content 当前接收 Path 参数。为避免在公网暴露本地路径，
+    使用系统临时目录，处理完即删除。
+    """
+    import tempfile
+
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        suffix=".md",
+        delete=False,
+    ) as tf:
+        tf.write(markdown_text)
+        tmp_path = Path(tf.name)
+    try:
+        return parse_markdown_content(tmp_path)
+    finally:
+        try:
+            tmp_path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def _json_dumps_str(s: str) -> str:
+    """Minimal JSON string escaping for NDJSON streaming."""
+    import json
+    return json.dumps(s, ensure_ascii=False)
+
+
 # ──────────────────────────── FastAPI 应用 ────────────────────────────
 
-app = FastAPI(
-    title="content-service",
-    description="Bao Gao Da Shi content generation skill — outputs content-v1 JSON only.",
-    version="1.0.0",
-)
+app = FastAPI(title="Content Service", version="1.0.0")
 
 
 @app.middleware("http")
-async def attach_request_id(request: Request, call_next):
+async def add_request_id(request: Request, call_next):
     request.state.request_id = _new_request_id()
     response = await call_next(request)
-    response.headers["x-request-id"] = request.state.request_id
+    response.headers["X-Request-ID"] = request.state.request_id
     return response
 
 
 @app.exception_handler(RequestValidationError)
-async def _validation_handler(request: Request, exc: RequestValidationError):
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
     request_id = getattr(request.state, "request_id", _new_request_id())
-    # Pydantic v2 ValidationError.errors() 含路径 / 原因；保留 loc/msg/type 三项
-    details = [
-        {"loc": list(err.get("loc", [])), "msg": err.get("msg", ""), "type": err.get("type", "")}
-        for err in exc.errors()
-    ]
+    errors = exc.errors()
+    details = []
+    for err in errors:
+        loc = " -> ".join(str(x) for x in err.get("loc", []))
+        details.append(f"{loc}: {err.get('msg', 'invalid')}")
     return _error_response(
         status_code=422,
         code=ErrorCode.VALIDATION_ERROR,
@@ -278,18 +315,27 @@ async def _validation_handler(request: Request, exc: RequestValidationError):
     )
 
 
-@app.get("/health")
-async def health() -> dict[str, str]:
-    return {"status": "ok", "service": "content-service", "version": "1.0.0"}
+# ──────────────────────────── 健康检查 ────────────────────────────
 
+@app.get("/health")
+async def health() -> JSONResponse:
+    return JSONResponse(
+        status_code=200,
+        content={"status": "ok", "service": "content-service", "version": "1.0.0"},
+    )
+
+
+# ──────────────────────────── 预检接口 ────────────────────────────
 
 @app.post("/preflight")
 async def preflight(request: Request, body: PreflightRequest) -> JSONResponse:
-    """仅执行 preflight，不构建 v1 JSON。
+    """仅执行内容预检，返回 errors / warnings / checks。
 
-    返回：{"data": {"status", "errors", "warnings", "checks"}, "request_id"}
+    与 /generate 的前置检查逻辑一致，但只读不生成。
+    支持按 profile_id 路由到对应 Profile 的 preflight。
     """
     request_id = request.state.request_id
+
     try:
         meta, content = _parse_markdown(body.report_content_md)
     except ValueError as exc:
@@ -301,13 +347,38 @@ async def preflight(request: Request, body: PreflightRequest) -> JSONResponse:
         )
 
     questionnaire = body.questionnaire.model_dump()
+
+    # Resolve profile first; unknown profile_id must return a stable
+    # VALIDATION_ERROR before any preflight executes — never leak a 500.
+    profile = None
+    if body.profile_id:
+        try:
+            profile = get_profile(body.profile_id)
+        except KeyError as exc:
+            return _error_response(
+                status_code=400,
+                code=ErrorCode.VALIDATION_ERROR,
+                message=str(exc),
+                request_id=request_id,
+            )
+
+    # Run the appropriate preflight (profile-specific or default).
     try:
-        result = preflight_report_content(
-            meta,
-            content,
-            library=load_dimension_library(),
-            questionnaire=questionnaire,
-        )
+        if profile is not None and profile.preflight is not None:
+            result = profile.preflight(
+                meta,
+                content,
+                questionnaire=questionnaire,
+                sample_size=body.sample_size,
+                survey_period=body.survey_period,
+            )
+        else:
+            result = preflight_report_content(
+                meta,
+                content,
+                library=load_dimension_library(),
+                questionnaire=questionnaire,
+            )
     except PreflightError as exc:
         return JSONResponse(
             status_code=400,
@@ -328,16 +399,20 @@ async def preflight(request: Request, body: PreflightRequest) -> JSONResponse:
     )
 
 
+# ──────────────────────────── 生成接口 ────────────────────────────
+
 @app.post("/generate")
 async def generate(request: Request, body: GenerateRequest) -> JSONResponse:
     """生成 structured_content.v1.json。
 
     新控制流（生成与质检解耦）：
       1. 解析 markdown → meta + content
-      2. P0 安全的确定性处理（空白规范化、标点修复、Markdown 围栏清除、字母选项转中文）
-      3. 内容质检并记录 warnings（不再阻断生成）
-      4. 构建 structured_content
-      5. 返回 200 + quality.warnings
+      2. 解析并校验 profile_id
+      3. 执行对应 Profile 的 preflight（或默认预检）
+      4. P0 安全的确定性处理（空白规范化、标点修复、Markdown 围栏清除、字母选项转中文）
+      5. 内容质检并记录 warnings（不再阻断生成）
+      6. 构建 structured_content
+      7. 返回 200 + quality.warnings
 
     只有 BLOCKER 级别的错误（技术上无法生成文件）才返回 4xx/5xx。
     REVIEW_REQUIRED 和 INFO 级别的错误返回 200 + warnings。
@@ -357,26 +432,44 @@ async def generate(request: Request, body: GenerateRequest) -> JSONResponse:
 
     questionnaire = body.questionnaire.model_dump()
 
-    # ── P0 safe deterministic processing ──
-    # Apply P0 repair (whitespace normalization, punctuation fix, etc.)
-    # This is safe and doesn't change content meaning
-    repair_result: RepairResult | None = None
-    p0_stages: list[str] = []
-    
+    # ── Resolve profile first ──
+    profile = None
+    if body.profile_id:
+        try:
+            profile = get_profile(body.profile_id)
+        except KeyError as exc:
+            return _error_response(
+                status_code=400,
+                code=ErrorCode.VALIDATION_ERROR,
+                message=str(exc),
+                request_id=request_id,
+            )
+
+    # ── Profile-specific preflight ──
     # Collect all warnings (non-blocker errors)
     all_warnings: list[dict] = []
-    
-    # First preflight to check for BLOCKER errors
+    repair_result: RepairResult | None = None
+    p0_stages: list[str] = []
+
     try:
-        preflight_report_content(
-            meta,
-            content,
-            library=load_dimension_library(),
-            questionnaire=questionnaire,
-        )
+        if profile and profile.preflight:
+            profile.preflight(
+                meta,
+                content,
+                questionnaire=questionnaire,
+                sample_size=body.sample_size,
+                survey_period=body.survey_period,
+            )
+        else:
+            preflight_report_content(
+                meta,
+                content,
+                library=load_dimension_library(),
+                questionnaire=questionnaire,
+            )
     except PreflightError as exc:
         errors_structured = exc.errors_structured or []
-        
+
         # Check for BLOCKER errors - these prevent file generation
         if _has_blocker_errors(errors_structured):
             return JSONResponse(
@@ -391,36 +484,43 @@ async def generate(request: Request, body: GenerateRequest) -> JSONResponse:
                     "request_id": request_id,
                 },
             )
-        
+
         # No BLOCKER errors - apply P0 repair and collect warnings
         repair_result = apply_p0(
             content,
             errors_structured,
             questionnaire,
         )
-        
+
         if repair_result.fixes_applied:
             content = repair_result.content
             p0_stages.append("P0")
-        
+
         # Collect non-blocker errors as warnings
         all_warnings = _collect_warnings(errors_structured)
-    
-    # ── Build structured content ──
+
+    # ── Build structured content (with profile routing) ──
+    shared_kwargs: dict[str, Any] = dict(
+        product=body.product,
+        region=body.region,
+        survey_period=body.survey_period,
+        sample_size=body.sample_size,
+        valid_count=body.valid_count,
+        service_unit=body.service_unit,
+        theme=body.theme,
+        strict=False,  # Lenient mode: don't fail on content quality issues
+    )
+
     try:
-        structured = build_structured_content(
-            questionnaire,
-            meta,
-            content,
-            product=body.product,
-            region=body.region,
-            survey_period=body.survey_period,
-            sample_size=body.sample_size,
-            valid_count=body.valid_count,
-            service_unit=body.service_unit,
-            theme=body.theme,
-            strict=False,  # Lenient mode: don't fail on content quality issues
-        )
+        if profile:
+            structured = profile.producer(questionnaire, meta, content, **shared_kwargs)
+        else:
+            structured = build_structured_content(
+                questionnaire,
+                meta,
+                content,
+                **shared_kwargs,
+            )
     except ValueError as exc:
         # build_structured_content failed - this is a BLOCKER
         return _error_response(
@@ -448,11 +548,11 @@ async def generate(request: Request, body: GenerateRequest) -> JSONResponse:
             "warnings": all_warnings,
         },
     }
-    
+
     # Only attach `repair` when P0 was applied
     if repair_result is not None and p0_stages:
         response_body["repair"] = repair_result.to_wire(applied=True, stages=p0_stages)
-    
+
     return JSONResponse(status_code=200, content=response_body)
 
 
@@ -559,6 +659,7 @@ async def generate_markdown_endpoint(
     """使用 AI 生成 report_content.md。
 
     接收问卷数据和元数据，调用 OpenAI 生成符合 SKILL.md 契约的 markdown。
+    支持按 profile_id 路由到 profile 专属的 markdown 生成器。
     返回 {"data": {"report_content_md": "..."}, "request_id": "..."}.
     """
     request_id = request.state.request_id
@@ -567,16 +668,48 @@ async def generate_markdown_endpoint(
     questionnaire = body.questionnaire.model_dump()
 
     try:
-        markdown = generate_report_content_markdown(
-            questionnaire,
-            product=body.product,
-            region=body.region,
-            survey_period=body.survey_period,
-            sample_size=body.sample_size,
-            service_unit=body.service_unit,
-            theme=body.theme,
-            key_issue_question_refs=body.key_issue_question_refs,
-        )
+        if body.profile_id:
+            try:
+                profile = get_profile(body.profile_id)
+            except KeyError as exc:
+                return _error_response(
+                    status_code=400,
+                    code=ErrorCode.VALIDATION_ERROR,
+                    message=str(exc),
+                    request_id=request_id,
+                )
+            if profile.markdown_generator:
+                markdown = profile.markdown_generator(
+                    questionnaire,
+                    product=body.product,
+                    region=body.region,
+                    survey_period=body.survey_period,
+                    sample_size=body.sample_size,
+                    service_unit=body.service_unit,
+                    theme=body.theme,
+                )
+            else:
+                markdown = generate_report_content_markdown(
+                    questionnaire,
+                    product=body.product,
+                    region=body.region,
+                    survey_period=body.survey_period,
+                    sample_size=body.sample_size,
+                    service_unit=body.service_unit,
+                    theme=body.theme,
+                    key_issue_question_refs=body.key_issue_question_refs,
+                )
+        else:
+            markdown = generate_report_content_markdown(
+                questionnaire,
+                product=body.product,
+                region=body.region,
+                survey_period=body.survey_period,
+                sample_size=body.sample_size,
+                service_unit=body.service_unit,
+                theme=body.theme,
+                key_issue_question_refs=body.key_issue_question_refs,
+            )
     except ValueError as exc:
         return _error_response(
             status_code=400,
@@ -618,6 +751,8 @@ async def generate_markdown_stream_endpoint(
       {"type":"content.completed","content":"...","length": N}
       {"type":"error","code":"...","message":"..."}    # 上游失败时
 
+    支持按 profile_id 路由到 profile 专属的 markdown 生成器。
+
     设计要点：
       * 上游 OpenAI SDK 使用 stream=True；
       * delta 文本是未经清理的原始字符块，offset 是绝对累计偏移；
@@ -631,6 +766,66 @@ async def generate_markdown_stream_endpoint(
     def event_stream():
         offset = 0
         try:
+            profile = None
+            if body.profile_id:
+                profile = get_profile(body.profile_id)
+                stream_gen = profile.markdown_stream_generator
+                if stream_gen is not None:
+                    # Profile-specific streaming generator: same contract as the
+                    # public stream_report_content_markdown — yields ("delta", ...)
+                    # and ("completed", ...).
+                    for kind, payload in stream_gen(
+                        questionnaire,
+                        product=body.product,
+                        region=body.region,
+                        survey_period=body.survey_period,
+                        sample_size=body.sample_size,
+                        service_unit=body.service_unit,
+                        theme=body.theme,
+                    ):
+                        if kind == "delta":
+                            chunk = payload
+                            line = (
+                                '{"type":"content.delta","offset":'
+                                f"{offset},"
+                                + '"text":'
+                                + _json_dumps_str(chunk)
+                                + "}\n"
+                            )
+                            offset += len(chunk)
+                            yield line
+                        elif kind == "completed":
+                            final = payload
+                            line = (
+                                '{"type":"content.completed","length":'
+                                f"{len(final)},"
+                                + '"content":'
+                                + _json_dumps_str(final)
+                                + "}\n"
+                            )
+                            yield line
+                    return
+                if profile.markdown_generator is not None:
+                    # Sync-only profile generator: emit a single completed event.
+                    markdown = profile.markdown_generator(
+                        questionnaire,
+                        product=body.product,
+                        region=body.region,
+                        survey_period=body.survey_period,
+                        sample_size=body.sample_size,
+                        service_unit=body.service_unit,
+                        theme=body.theme,
+                    )
+                    line = (
+                        '{"type":"content.completed","length":'
+                        f"{len(markdown)},"
+                        + '"content":'
+                        + _json_dumps_str(markdown)
+                        + "}\n"
+                    )
+                    yield line
+                    return
+
             for kind, payload in stream_report_content_markdown(
                 questionnaire,
                 product=body.product,
@@ -662,57 +857,32 @@ async def generate_markdown_stream_endpoint(
                         + "}\n"
                     )
                     yield line
-        except ValueError as exc:
-            yield (
-                '{"type":"error","code":"MARKDOWN_GENERATION_FAILED",'
-                + '"message":' + _json_dumps_str(str(exc)) + "}\n"
+        except KeyError as exc:
+            err_line = (
+                '{"type":"error","code":"VALIDATION_ERROR","message":'
+                + _json_dumps_str(str(exc))
+                + "}\n"
             )
+            yield err_line
+        except Exception as exc:
+            err_line = (
+                '{"type":"error","code":"MARKDOWN_GENERATION_FAILED","message":'
+                + _json_dumps_str(f"{type(exc).__name__}: {exc}")
+                + "}\n"
+            )
+            yield err_line
 
-    headers = {
-        "Cache-Control": "no-cache, no-transform",
-        "Connection": "keep-alive",
-        "x-request-id": request_id,
-    }
     return StreamingResponse(
         event_stream(),
         media_type="application/x-ndjson",
-        headers=headers,
+        headers={
+            "X-Request-ID": request_id,
+        },
     )
 
 
-# ──────────────────────────── 内部工具 ────────────────────────────
+# ──────────────────────────── 启动入口 ────────────────────────────
 
-def _json_dumps_str(text: str) -> str:
-    """Serialize a Python string into a JSON string literal (with quotes).
-
-    Uses ``json.dumps`` with ``ensure_ascii=False`` so Chinese characters
-    stay readable in the NDJSON stream.  Always returns a value that can
-    be embedded directly inside a JSON object after a colon.
-    """
-    import json as _json
-    return _json.dumps(text, ensure_ascii=False)
-
-
-def _parse_markdown(markdown_text: str):
-    """把 markdown 字符串落到临时文件并复用 parse_markdown_content。
-
-    parse_markdown_content 当前接收 Path 参数。为避免在公网暴露本地路径，
-    使用系统临时目录，处理完即删除。
-    """
-    import tempfile
-
-    with tempfile.NamedTemporaryFile(
-        mode="w",
-        encoding="utf-8",
-        suffix=".md",
-        delete=False,
-    ) as tf:
-        tf.write(markdown_text)
-        tmp_path = Path(tf.name)
-    try:
-        return parse_markdown_content(tmp_path)
-    finally:
-        try:
-            tmp_path.unlink()
-        except FileNotFoundError:
-            pass
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)

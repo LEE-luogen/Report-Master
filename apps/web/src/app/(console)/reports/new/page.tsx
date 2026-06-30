@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -9,6 +9,7 @@ import {
   ChevronRight,
   FileSpreadsheet,
   Info,
+  Loader2,
   RotateCcw,
 } from "lucide-react";
 
@@ -24,6 +25,8 @@ import {
   type StepItem,
   type UploadStatus,
 } from "@/components/ui";
+
+import type { OptionalStep, ReportRequirements } from "@/server/report-profiles/types";
 
 // ───────────────────────────── 数据模型 ─────────────────────────────
 
@@ -101,26 +104,37 @@ function buildSurveyPeriod(start: string, end: string): string {
   return `${formatDate(s)}-${formatDate(e)}`;
 }
 
-const STEPS: StepItem[] = [
-  { key: "basic", label: "基础信息" },
-  { key: "source", label: "上传问卷" },
-  { key: "key_issue", label: "选择重点问题" },
-  { key: "template", label: "选择模板" },
-  { key: "confirm", label: "确认生成" },
-];
-
 function questionKeyFromNumber(n: number): string {
   return `q${n.toString().padStart(2, "0")}`;
 }
 
-// ─────────────────────────── 草稿持久化 ───────────────────────────
+// ─────────────────────────── 动态步骤构建 ───────────────────────────
+
+const STEP_TEMPLATE: StepItem = { key: "template", label: "选择模板" };
+const STEP_BASIC: StepItem = { key: "basic", label: "基础信息" };
+const STEP_SOURCE: StepItem = { key: "source", label: "上传问卷" };
+const STEP_CONFIRM: StepItem = { key: "confirm", label: "确认生成" };
+
+/** 根据 requirements 构建完整的步骤列表 */
+function buildSteps(optionalSteps: OptionalStep[]): StepItem[] {
+  const steps: StepItem[] = [STEP_TEMPLATE, STEP_BASIC, STEP_SOURCE];
+
+  for (const os of optionalSteps) {
+    steps.push({ key: os.key, label: os.label });
+  }
+
+  steps.push(STEP_CONFIRM);
+  return steps;
+}
+
+// ─────────────────────────── 草稿持久化 v2 ───────────────────────────
 
 const DRAFT_USER_ID = "dev-system-user";
-const DRAFT_STORAGE_KEY = `report-master:new-report-draft:v1:${DRAFT_USER_ID}`;
+const DRAFT_STORAGE_KEY = `report-master:new-report-draft:v2:${DRAFT_USER_ID}`;
 const DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-interface DraftPayloadV1 {
-  v: 1;
+interface DraftPayloadV2 {
+  v: 2;
   savedAt: number;
   step: number;
   productId: string;
@@ -135,13 +149,13 @@ interface DraftPayloadV1 {
   templateVersionId: string;
 }
 
-function readDraft(): DraftPayloadV1 | null {
+function readDraft(): DraftPayloadV2 | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as DraftPayloadV1;
-    if (!parsed || parsed.v !== 1 || typeof parsed.savedAt !== "number") return null;
+    const parsed = JSON.parse(raw) as DraftPayloadV2;
+    if (!parsed || parsed.v !== 2 || typeof parsed.savedAt !== "number") return null;
     if (Date.now() - parsed.savedAt > DRAFT_TTL_MS) {
       window.localStorage.removeItem(DRAFT_STORAGE_KEY);
       return null;
@@ -152,9 +166,9 @@ function readDraft(): DraftPayloadV1 | null {
   }
 }
 
-function writeDraft(payload: Omit<DraftPayloadV1, "v" | "savedAt">) {
+function writeDraft(payload: Omit<DraftPayloadV2, "v" | "savedAt">) {
   if (typeof window === "undefined") return;
-  const data: DraftPayloadV1 = { v: 1, savedAt: Date.now(), ...payload };
+  const data: DraftPayloadV2 = { v: 2, savedAt: Date.now(), ...payload };
   try {
     window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(data));
   } catch {}
@@ -167,15 +181,15 @@ function clearDraft() {
   } catch {}
 }
 
-function isDraftMeaningful(d: Omit<DraftPayloadV1, "v" | "savedAt">): boolean {
+function isDraftMeaningful(d: Omit<DraftPayloadV2, "v" | "savedAt">): boolean {
   return Boolean(
-    d.productId ||
+    d.templateVersionId ||
+      d.productId ||
       d.themeId ||
       d.region ||
       d.surveyStart ||
       d.surveyEnd ||
       d.dataSourceId ||
-      d.templateVersionId ||
       (d.selectedQuestionNumbers && d.selectedQuestionNumbers.length > 0),
   );
 }
@@ -190,6 +204,12 @@ export default function NewReportWizard() {
   const [error, setError] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
+  // 模板 → requirements 动态流程
+  const [templateVersionId, setTemplateVersionId] = useState("");
+  const [requirements, setRequirements] = useState<ReportRequirements | null>(null);
+  const [loadingRequirements, setLoadingRequirements] = useState(false);
+  const [requirementsError, setRequirementsError] = useState<string | null>(null);
+
   const [themeId, setThemeId] = useState("");
   const [productId, setProductId] = useState("");
   const [region, setRegion] = useState("");
@@ -201,7 +221,6 @@ export default function NewReportWizard() {
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
   const [loadingQuestions, setLoadingQuestions] = useState(false);
   const [selectedQuestionNumbers, setSelectedQuestionNumbers] = useState<number[]>([]);
-  const [templateVersionId, setTemplateVersionId] = useState("");
   const [serviceUnit, setServiceUnit] = useState("北京玖麟空科技有限公司");
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -213,6 +232,55 @@ export default function NewReportWizard() {
   const restoredDataSourceIdRef = useRef<string | null>(null);
   const restoredSelectionsRef = useRef<number[]>([]);
 
+  // ─── 动态步骤 ───
+  const steps: StepItem[] = useMemo(
+    () => buildSteps(requirements?.optional_steps ?? []),
+    [requirements],
+  );
+
+  const questionStepDef = useMemo(
+    () =>
+      (requirements?.optional_steps ?? []).find(
+        (s) => s.component === "question-selector",
+      ),
+    [requirements],
+  );
+
+  const questionMaxItems = questionStepDef?.max_items ?? 2;
+  const questionMinItems = questionStepDef?.min_items ?? 2;
+
+  // ─── 拉取 requirements ───
+  const fetchRequirements = useCallback(
+    async (tvid: string) => {
+      if (!tvid) {
+        setRequirements(null);
+        setRequirementsError(null);
+        return;
+      }
+      setLoadingRequirements(true);
+      setRequirementsError(null);
+      setRequirements(null);
+      try {
+        const res = await fetch(`/api/template-versions/${tvid}/report-requirements`);
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(
+            data.error?.message || "无法获取模板要求，该模板可能不兼容",
+          );
+        }
+        setRequirements(data.data as ReportRequirements);
+      } catch (err) {
+        setRequirementsError(
+          err instanceof Error ? err.message : "加载模板要求失败",
+        );
+      } finally {
+        setLoadingRequirements(false);
+      }
+    },
+    [],
+  );
+
+  // ─── 加载问卷 ───
   const loadQuestions = useCallback(async (id: string) => {
     setLoadingQuestions(true);
     setError(null);
@@ -224,7 +292,7 @@ export default function NewReportWizard() {
       }
       const list: QuestionItem[] = data.data?.questionnaire?.questions ?? [];
       setQuestions(list);
-      setSelectedQuestionNumbers(list.slice(0, 2).map((q) => q.number));
+      setSelectedQuestionNumbers(list.slice(0, questionMaxItems).map((q) => q.number));
     } catch (err) {
       setError(err instanceof Error ? err.message : "问卷解析失败");
       setQuestions([]);
@@ -232,12 +300,13 @@ export default function NewReportWizard() {
     } finally {
       setLoadingQuestions(false);
     }
-  }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [questionMaxItems]);
 
+  // ─── 初始化：恢复草稿 + 拉取选项/模板 ───
   useEffect(() => {
     const draft = readDraft();
     if (draft) {
-      setStep(Math.max(0, Math.min(STEPS.length - 1, draft.step ?? 0)));
       setProductId(draft.productId ?? "");
       setThemeId(draft.themeId ?? "");
       setRegion(draft.region ?? "");
@@ -252,6 +321,35 @@ export default function NewReportWizard() {
         ? draft.selectedQuestionNumbers
         : [];
       if (isDraftMeaningful(draft)) setDraftRestored(true);
+
+      // 恢复模板后立即拉取 requirements，加载完成后修正 step
+      if (draft.templateVersionId) {
+        (async () => {
+          try {
+            const res = await fetch(
+              `/api/template-versions/${draft.templateVersionId}/report-requirements`,
+            );
+            const data = await res.json();
+            if (res.ok) {
+              const req = data.data as ReportRequirements;
+              setRequirements(req);
+              const restoredSteps = buildSteps(req.optional_steps ?? []);
+              setStep(Math.max(0, Math.min(restoredSteps.length - 1, draft.step ?? 0)));
+            } else {
+              setStep(0);
+              setDraftNotices((prev) => [
+                ...prev,
+                "上次选择的模板已不兼容，请重新选择。",
+              ]);
+              setTemplateVersionId("");
+            }
+          } catch {
+            setStep(0);
+          }
+        })();
+      } else {
+        setStep(Math.max(0, draft.step ?? 0));
+      }
     }
     draftHydratedRef.current = true;
 
@@ -266,8 +364,10 @@ export default function NewReportWizard() {
       .then((r) => r.json())
       .then((d) => setTemplates(d.data?.templates ?? []))
       .catch(() => {});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // ─── 恢复草稿中的问卷数据源 ───
   useEffect(() => {
     const restoredId = restoredDataSourceIdRef.current;
     if (!restoredId) return;
@@ -287,7 +387,7 @@ export default function NewReportWizard() {
         if (kept.length > 0) {
           setSelectedQuestionNumbers(kept);
         } else if (list.length > 0) {
-          setSelectedQuestionNumbers(list.slice(0, 2).map((q) => q.number));
+          setSelectedQuestionNumbers(list.slice(0, questionMaxItems).map((q) => q.number));
         } else {
           setSelectedQuestionNumbers([]);
         }
@@ -310,8 +410,10 @@ export default function NewReportWizard() {
         setLoadingQuestions(false);
       }
     })();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // ─── 验证恢复的 options 值 ───
   useEffect(() => {
     if (!options) return;
     if (productId) {
@@ -335,17 +437,20 @@ export default function NewReportWizard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options]);
 
+  // ─── 验证恢复的模板版本 ───
   useEffect(() => {
     if (templates.length === 0) return;
     if (!templateVersionId) return;
     const exists = templates.some((t) => t.versions.some((v) => v.id === templateVersionId));
     if (!exists) {
       setTemplateVersionId("");
+      setRequirements(null);
       setDraftNotices((prev) => [...prev, "上次选择的模板版本已不可用，请重新选择。"]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [templates]);
 
+  // ─── 品种-主题联动 ───
   useEffect(() => {
     if (!options) return;
     if (!productId) {
@@ -360,9 +465,10 @@ export default function NewReportWizard() {
     }
   }, [productId, options, themeId]);
 
+  // ─── 自动保存草稿 v2 ───
   useEffect(() => {
     if (!draftHydratedRef.current) return;
-    const payload: Omit<DraftPayloadV1, "v" | "savedAt"> = {
+    const payload: Omit<DraftPayloadV2, "v" | "savedAt"> = {
       step,
       productId,
       themeId,
@@ -397,11 +503,51 @@ export default function NewReportWizard() {
     templateVersionId,
   ]);
 
+  // ─── 派生数据 ───
   const availableThemes = (() => {
     if (!options) return [];
     if (!productId) return [];
     return options.themes.filter((t) => t.productId === productId);
   })();
+
+  const selectedProduct = options?.products.find((p) => p.id === productId);
+  const selectedTheme = options?.themes.find((t) => t.id === themeId);
+  const selectedTemplate = templates.find((t) =>
+    t.versions.some((v) => v.id === templateVersionId),
+  );
+  const selectedTemplateVersion = selectedTemplate?.versions.find(
+    (v) => v.id === templateVersionId,
+  );
+
+  // ─── 事件处理 ───
+  const handleTemplateSelect = useCallback(
+    (tvid: string) => {
+      // 切换模板时重置所有依赖步骤的数据
+      setTemplateVersionId(tvid);
+      setRequirements(null);
+      setRequirementsError(null);
+      setProductId("");
+      setThemeId("");
+      setRegion("");
+      setSurveyStart("");
+      setSurveyEnd("");
+      setServiceUnit("北京玖麟空科技有限公司");
+      setDataSourceId(null);
+      setDataSourceName(null);
+      setQuestions([]);
+      setSelectedQuestionNumbers([]);
+      setError(null);
+      setUploadError(null);
+
+      if (tvid) {
+        fetchRequirements(tvid);
+      }
+
+      // 回到模板选择步骤
+      setStep(0);
+    },
+    [fetchRequirements],
+  );
 
   const handleFileUpload = useCallback(
     async (file: File) => {
@@ -447,7 +593,7 @@ export default function NewReportWizard() {
       if (prev.includes(n)) {
         return prev.filter((v) => v !== n);
       }
-      if (prev.length >= 2) {
+      if (prev.length >= questionMaxItems) {
         const oldest = prev[0];
         setReplaceFlash(oldest);
         window.setTimeout(() => setReplaceFlash(null), 1200);
@@ -461,26 +607,31 @@ export default function NewReportWizard() {
     setSubmitting(true);
     setError(null);
     try {
-      const refs = selectedQuestionNumbers
-        .slice()
-        .sort((a, b) => a - b)
-        .map(questionKeyFromNumber);
+      const payload: Record<string, unknown> = {
+        contract_version: "report-job-input-v2",
+        template_version_id: templateVersionId,
+        data_source_id: dataSourceId,
+        inputs: {
+          theme_id: themeId,
+          product_id: productId,
+          region,
+          survey_period: surveyPeriod,
+          service_unit: serviceUnit,
+        },
+      };
+
+      if (questionStepDef) {
+        const refs = selectedQuestionNumbers
+          .slice()
+          .sort((a, b) => a - b)
+          .map(questionKeyFromNumber);
+        (payload.inputs as Record<string, unknown>).key_issue_question_refs = refs;
+      }
 
       const res = await fetch("/api/report-jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contract_version: "report-job-input-v1",
-          theme_id: themeId,
-          product_id: productId,
-          template_version_id: templateVersionId,
-          data_source_id: dataSourceId,
-          region,
-          survey_period: surveyPeriod,
-          key_issue_question_refs: refs,
-          service_unit: serviceUnit,
-          output_format: "docx",
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error?.message || "创建失败");
@@ -499,6 +650,7 @@ export default function NewReportWizard() {
     surveyPeriod,
     selectedQuestionNumbers,
     serviceUnit,
+    questionStepDef,
     router,
   ]);
 
@@ -518,38 +670,38 @@ export default function NewReportWizard() {
     setQuestions([]);
     setSelectedQuestionNumbers([]);
     setTemplateVersionId("");
+    setRequirements(null);
+    setRequirementsError(null);
     setError(null);
     setUploadError(null);
   }, []);
 
+  // ─── 当前步骤 key ───
+  const currentStepKey = steps[step]?.key ?? "template";
+
+  // ─── 步骤校验 ───
   const canNext = () => {
-    switch (step) {
-      case 0:
+    switch (currentStepKey) {
+      case "template":
+        return Boolean(templateVersionId) && !loadingRequirements && !requirementsError;
+      case "basic":
         return Boolean(
           themeId && productId && region && surveyStart && surveyEnd && surveyStart <= surveyEnd,
         );
-      case 1:
+      case "source":
         return Boolean(dataSourceId) && !loadingQuestions && questions.length > 0;
-      case 2:
-        return selectedQuestionNumbers.length === 2;
-      case 3:
-        return Boolean(templateVersionId);
-      case 4:
+      case "confirm":
         return true;
       default:
-        return false;
+        // 可选步骤（如 question-selector）
+        if (questionStepDef && currentStepKey === questionStepDef.key) {
+          return selectedQuestionNumbers.length >= questionMinItems;
+        }
+        return true;
     }
   };
 
-  const selectedProduct = options?.products.find((p) => p.id === productId);
-  const selectedTheme = options?.themes.find((t) => t.id === themeId);
-  const selectedTemplate = templates.find((t) =>
-    t.versions.some((v) => v.id === templateVersionId),
-  );
-  const selectedTemplateVersion = selectedTemplate?.versions.find(
-    (v) => v.id === templateVersionId,
-  );
-
+  // ─── 上传状态 ───
   const uploadStatus: UploadStatus = uploading
     ? "uploading"
     : loadingQuestions
@@ -560,6 +712,35 @@ export default function NewReportWizard() {
           ? "format-error"
           : "idle";
 
+  // ─── 确认步骤摘要行 ───
+  const confirmRows = useMemo(() => {
+    const rows: [string, React.ReactNode][] = [
+      ["模板", selectedTemplate ? `${selectedTemplate.name}（v${selectedTemplateVersion?.version ?? "-"}）` : "-"],
+    ];
+    if (requirements?.profile?.display_name) {
+      rows.push(["报告类型", requirements.profile.display_name]);
+    }
+    rows.push(
+      ["品种", selectedProduct?.name ?? "-"],
+      ["主题", selectedTheme?.name ?? "-"],
+      ["地区", region || "-"],
+      ["调研时间", surveyPeriod || "-"],
+      ["问卷", dataSourceName || "-"],
+      ["服务商", serviceUnit || "-"],
+    );
+    return rows;
+  }, [
+    selectedTemplate,
+    selectedTemplateVersion,
+    requirements,
+    selectedProduct,
+    selectedTheme,
+    region,
+    surveyPeriod,
+    dataSourceName,
+    serviceUnit,
+  ]);
+
   return (
     <div className="flex flex-col gap-8">
       <div className="flex items-start justify-between gap-4">
@@ -568,7 +749,7 @@ export default function NewReportWizard() {
             生成报告
           </h1>
           <p className="mt-1.5 text-sm text-[var(--ink-3)]">
-            按五步向导提交任务，生成状态实时可查
+            先选择模板，按向导逐步填写信息并提交生成
           </p>
         </div>
       </div>
@@ -594,7 +775,7 @@ export default function NewReportWizard() {
         </Notice>
       )}
 
-      <Stepper steps={STEPS} current={step} onJumpTo={(i) => i < step && setStep(i)} />
+      <Stepper steps={steps} current={step} onJumpTo={(i) => i < step && setStep(i)} />
 
       {error && (
         <Notice tone="danger" title="提交失败">
@@ -604,8 +785,20 @@ export default function NewReportWizard() {
 
       <div className="grid gap-6 xl:grid-cols-[1fr_300px]">
         <div className="rounded-xl border border-[var(--border)] bg-white p-6 sm:p-8">
-          {step === 0 && (
-            <Step0Basic
+          {/* Step 0: 选择模板 */}
+          {currentStepKey === "template" && (
+            <Step0Templates
+              templates={templates}
+              templateVersionId={templateVersionId}
+              onSelect={handleTemplateSelect}
+              loadingRequirements={loadingRequirements}
+              requirementsError={requirementsError}
+            />
+          )}
+
+          {/* Step 1: 基础信息 */}
+          {currentStepKey === "basic" && (
+            <Step1Basic
               options={options}
               productId={productId}
               setProductId={setProductId}
@@ -622,8 +815,10 @@ export default function NewReportWizard() {
               setServiceUnit={setServiceUnit}
             />
           )}
-          {step === 1 && (
-            <Step1Upload
+
+          {/* Step 2: 上传问卷 */}
+          {currentStepKey === "source" && (
+            <Step2Upload
               status={uploadStatus}
               filename={dataSourceName}
               questions={questions}
@@ -639,38 +834,35 @@ export default function NewReportWizard() {
               loadingQuestions={loadingQuestions}
             />
           )}
-          {step === 2 && (
-            <Step2Questions
+
+          {/* 可选步骤: question-selector */}
+          {questionStepDef && currentStepKey === questionStepDef.key && (
+            <StepQuestions
               questions={questions}
               selected={selectedQuestionNumbers}
               onToggle={toggleQuestion}
               replaceFlash={replaceFlash}
+              minItems={questionMinItems}
+              maxItems={questionMaxItems}
             />
           )}
-          {step === 3 && (
-            <Step3Templates
-              templates={templates}
-              templateVersionId={templateVersionId}
-              onSelect={setTemplateVersionId}
-            />
-          )}
-          {step === 4 && (
-            <Step4Confirm
-              productName={selectedProduct?.name ?? "-"}
-              themeName={selectedTheme?.name ?? "-"}
-              region={region}
-              surveyPeriod={surveyPeriod}
-              dataSourceName={dataSourceName}
-              templateName={selectedTemplate?.name ?? "-"}
-              templateVersion={selectedTemplateVersion?.version ?? null}
-              serviceUnit={serviceUnit}
-              selectedQuestions={selectedQuestionNumbers
-                .slice()
-                .sort((a, b) => a - b)
-                .map((n) => ({
-                  number: n,
-                  question: questions.find((q) => q.number === n)?.question ?? "",
-                }))}
+
+          {/* 最终: 确认 */}
+          {currentStepKey === "confirm" && (
+            <StepConfirm
+              rows={confirmRows}
+              questionStepDef={questionStepDef ?? null}
+              selectedQuestions={
+                questionStepDef
+                  ? selectedQuestionNumbers
+                      .slice()
+                      .sort((a, b) => a - b)
+                      .map((n) => ({
+                        number: n,
+                        question: questions.find((q) => q.number === n)?.question ?? "",
+                      }))
+                  : null
+              }
             />
           )}
         </div>
@@ -682,23 +874,25 @@ export default function NewReportWizard() {
             </div>
             <SummaryRows
               rows={[
+                ["模板", selectedTemplate ? `${selectedTemplate.name}（v${selectedTemplateVersion?.version ?? "-"}）` : undefined],
+                ...(requirements?.profile?.display_name
+                  ? [["报告类型", requirements.profile.display_name] as [string, React.ReactNode | undefined]]
+                  : []),
                 ["品种", selectedProduct?.name],
                 ["主题", selectedTheme?.name],
                 ["地区", region || undefined],
                 ["调研时间", surveyPeriod || undefined],
                 ["问卷", dataSourceName || undefined],
-                [
-                  "重点问题",
-                  selectedQuestionNumbers.length > 0
-                    ? `已选 ${selectedQuestionNumbers.length} / 2`
-                    : undefined,
-                ],
-                [
-                  "模板",
-                  selectedTemplate
-                    ? `${selectedTemplate.name}（v${selectedTemplateVersion?.version ?? "-"}）`
-                    : undefined,
-                ],
+                ...(questionStepDef
+                  ? [
+                      [
+                        "重点问题",
+                        selectedQuestionNumbers.length > 0
+                          ? `已选 ${selectedQuestionNumbers.length} / ${questionMaxItems}`
+                          : undefined,
+                      ] as [string, React.ReactNode | undefined],
+                    ]
+                  : []),
                 ["服务商", serviceUnit || undefined],
               ]}
             />
@@ -716,7 +910,7 @@ export default function NewReportWizard() {
           上一步
         </Button>
 
-        {step < STEPS.length - 1 ? (
+        {step < steps.length - 1 ? (
           <Button onClick={() => setStep(step + 1)} disabled={!canNext()}>
             下一步
             <ArrowRight className="h-3.5 w-3.5" aria-hidden />
@@ -731,8 +925,118 @@ export default function NewReportWizard() {
   );
 }
 
-// ───────────────── Step 0：基础信息 ─────────────────
-function Step0Basic({
+// ───────────────── Step 0：选择模板 ─────────────────
+function Step0Templates({
+  templates,
+  templateVersionId,
+  onSelect,
+  loadingRequirements,
+  requirementsError,
+}: {
+  templates: Template[];
+  templateVersionId: string;
+  onSelect: (id: string) => void;
+  loadingRequirements: boolean;
+  requirementsError: string | null;
+}) {
+  return (
+    <div className="flex flex-col gap-6">
+      <SectionHeader
+        title="选择模板"
+        subtitle="只显示已发布的模板及其已发布版本。选择后将自动加载模板要求并生成后续步骤。"
+      />
+
+      {templates.length === 0 ? (
+        <div className="rounded-lg border border-dashed border-[var(--border)] bg-[var(--canvas)] px-4 py-10 text-center">
+          <div className="text-sm text-[var(--ink-2)]">暂无已发布模板</div>
+          <div className="mt-1 text-xs text-[var(--ink-4)]">
+            请先在「模板管理」中上传并发布模板。
+          </div>
+          <Link
+            href="/templates"
+            className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-md border border-[var(--border)] bg-white px-3 text-sm font-medium text-[var(--ink-2)] hover:bg-[var(--muted-soft)]"
+          >
+            前往模板管理
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+          </Link>
+        </div>
+      ) : (
+        <ul className="flex flex-col gap-3">
+          {templates.map((t) => (
+            <li key={t.id}>
+              <div className="rounded-lg border border-[var(--border)] bg-white p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-[var(--ink)]">{t.name}</div>
+                    {t.description && (
+                      <div className="mt-0.5 text-xs text-[var(--ink-3)]">{t.description}</div>
+                    )}
+                  </div>
+                  <span className="shrink-0 rounded-full bg-[var(--muted)] px-2 py-0.5 text-xs text-[var(--ink-3)]">
+                    {t.versions.length} 个已发布版本
+                  </span>
+                </div>
+                <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+                  {t.versions.map((v) => {
+                    const checked = templateVersionId === v.id;
+                    return (
+                      <li key={v.id}>
+                        <label
+                          className={cn(
+                            "flex cursor-pointer items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm transition-colors",
+                            checked
+                              ? "border-[var(--brand)] bg-[var(--brand-soft)] text-[var(--brand-hover)]"
+                              : "border-[var(--border)] bg-white hover:border-[var(--border-strong)]",
+                          )}
+                        >
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="radio"
+                              name="templateVersion"
+                              value={v.id}
+                              checked={checked}
+                              onChange={() => onSelect(v.id)}
+                              className="accent-[var(--brand)]"
+                            />
+                            <span>版本 v{v.version}</span>
+                          </div>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {/* Requirements 加载状态 */}
+      {loadingRequirements && (
+        <div className="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--canvas)] px-4 py-3 text-sm text-[var(--ink-2)]">
+          <Loader2 className="h-4 w-4 animate-spin text-[var(--brand)]" aria-hidden />
+          正在加载模板要求…
+        </div>
+      )}
+
+      {requirementsError && (
+        <Notice tone="danger" title="模板不兼容">
+          {requirementsError}
+        </Notice>
+      )}
+
+      {/* Requirements 加载成功提示 */}
+      {templateVersionId && !loadingRequirements && !requirementsError && (
+        <div className="flex items-center gap-2 rounded-lg border border-[var(--success-soft)] bg-[var(--success-soft)] px-4 py-3 text-sm text-[var(--success)]">
+          模板要求已加载，请点击「下一步」继续填写。
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ───────────────── Step 1：基础信息 ─────────────────
+function Step1Basic({
   options,
   productId,
   setProductId,
@@ -856,8 +1160,8 @@ function Step0Basic({
   );
 }
 
-// ───────────────── Step 1：上传问卷 ─────────────────
-function Step1Upload({
+// ───────────────── Step 2：上传问卷 ─────────────────
+function Step2Upload({
   status,
   filename,
   questions,
@@ -931,36 +1235,55 @@ function Step1Upload({
   );
 }
 
-// ───────────────── Step 2：选择重点问题 ─────────────────
-function Step2Questions({
+// ───────────────── 可选步骤：选择重点问题 ─────────────────
+function StepQuestions({
   questions,
   selected,
   onToggle,
   replaceFlash,
+  minItems,
+  maxItems,
 }: {
   questions: QuestionItem[];
   selected: number[];
   onToggle: (n: number) => void;
   replaceFlash: number | null;
+  minItems: number;
+  maxItems: number;
 }) {
+  const exact = minItems === maxItems;
+  const countLabel = exact
+    ? `已选 ${selected.length} / ${maxItems}`
+    : `已选 ${selected.length}（需要 ${minItems}~${maxItems} 道）`;
+  const met =
+    selected.length >= minItems && selected.length <= maxItems;
+
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SectionHeader
-          title="选择 2 道重点问题"
-          subtitle="重点问题将单独成章节，需要恰好选择两道。"
+          title={
+            exact
+              ? `选择 ${maxItems} 道重点问题`
+              : `选择重点问题（${minItems}~${maxItems} 道）`
+          }
+          subtitle={
+            exact
+              ? `重点问题将单独成章节，需要恰好选择 ${maxItems} 道。`
+              : `重点问题将单独成章节，需要选择 ${minItems} 到 ${maxItems} 道。`
+          }
           className="!mb-0"
         />
         <span
           className={cn(
             "inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium",
-            selected.length === 2
+            met
               ? "bg-[var(--success-soft)] text-[var(--success)]"
               : "bg-[var(--muted)] text-[var(--ink-3)]",
           )}
           aria-live="polite"
         >
-          已选 {selected.length} / 2
+          {countLabel}
         </span>
       </div>
 
@@ -1036,118 +1359,21 @@ function Step2Questions({
       )}
 
       <div className="text-xs text-[var(--ink-3)]">
-        选择第三道时会自动替换最早选择的一道，并以闪烁高亮提示。
+        选择超出上限时会自动替换最早选择的一道，并以闪烁高亮提示。
       </div>
     </div>
   );
 }
 
-// ───────────────── Step 3：选择模板 ─────────────────
-function Step3Templates({
-  templates,
-  templateVersionId,
-  onSelect,
-}: {
-  templates: Template[];
-  templateVersionId: string;
-  onSelect: (id: string) => void;
-}) {
-  return (
-    <div className="flex flex-col gap-6">
-      <SectionHeader
-        title="选择模板"
-        subtitle="只显示已发布的模板及其已发布版本。"
-      />
-
-      {templates.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-[var(--border)] bg-[var(--canvas)] px-4 py-10 text-center">
-          <div className="text-sm text-[var(--ink-2)]">暂无已发布模板</div>
-          <div className="mt-1 text-xs text-[var(--ink-4)]">
-            请先在「模板管理」中上传并发布模板。
-          </div>
-          <Link
-            href="/templates"
-            className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-md border border-[var(--border)] bg-white px-3 text-sm font-medium text-[var(--ink-2)] hover:bg-[var(--muted-soft)]"
-          >
-            前往模板管理
-            <ChevronRight className="h-3.5 w-3.5" aria-hidden />
-          </Link>
-        </div>
-      ) : (
-        <ul className="flex flex-col gap-3">
-          {templates.map((t) => (
-            <li key={t.id}>
-              <div className="rounded-lg border border-[var(--border)] bg-white p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-[var(--ink)]">{t.name}</div>
-                    {t.description && (
-                      <div className="mt-0.5 text-xs text-[var(--ink-3)]">{t.description}</div>
-                    )}
-                  </div>
-                  <span className="shrink-0 rounded-full bg-[var(--muted)] px-2 py-0.5 text-xs text-[var(--ink-3)]">
-                    {t.versions.length} 个已发布版本
-                  </span>
-                </div>
-                <ul className="mt-3 grid gap-2 sm:grid-cols-2">
-                  {t.versions.map((v) => {
-                    const checked = templateVersionId === v.id;
-                    return (
-                      <li key={v.id}>
-                        <label
-                          className={cn(
-                            "flex cursor-pointer items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm transition-colors",
-                            checked
-                              ? "border-[var(--brand)] bg-[var(--brand-soft)] text-[var(--brand-hover)]"
-                              : "border-[var(--border)] bg-white hover:border-[var(--border-strong)]",
-                          )}
-                        >
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="radio"
-                              name="templateVersion"
-                              value={v.id}
-                              checked={checked}
-                              onChange={() => onSelect(v.id)}
-                              className="accent-[var(--brand)]"
-                            />
-                            <span>版本 v{v.version}</span>
-                          </div>
-                        </label>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-// ───────────────── Step 4：确认 ─────────────────
-function Step4Confirm({
-  productName,
-  themeName,
-  region,
-  surveyPeriod,
-  dataSourceName,
-  templateName,
-  templateVersion,
-  serviceUnit,
+// ───────────────── 确认步骤 ─────────────────
+function StepConfirm({
+  rows,
+  questionStepDef,
   selectedQuestions,
 }: {
-  productName: string;
-  themeName: string;
-  region: string;
-  surveyPeriod: string;
-  dataSourceName: string | null;
-  templateName: string;
-  templateVersion: number | null;
-  serviceUnit: string;
-  selectedQuestions: { number: number; question: string }[];
+  rows: [string, React.ReactNode][];
+  questionStepDef: OptionalStep | null;
+  selectedQuestions: { number: number; question: string }[] | null;
 }) {
   return (
     <div className="flex flex-col gap-6">
@@ -1156,41 +1382,31 @@ function Step4Confirm({
         subtitle="提交后任务进入队列异步生成，可在「报告记录」查看进度。"
       />
       <div className="rounded-lg border border-[var(--border)] bg-[var(--canvas)] p-4 sm:p-5">
-        <SummaryRows
-          rows={[
-            ["品种", productName],
-            ["主题", themeName],
-            ["地区", region || "-"],
-            ["调研时间", surveyPeriod || "-"],
-            ["问卷", dataSourceName || "-"],
-            [
-              "模板",
-              templateVersion ? `${templateName}（v${templateVersion}）` : templateName,
-            ],
-            ["服务商", serviceUnit || "-"],
-          ]}
-        />
-        <div className="mt-3 border-t border-[var(--border)] pt-3">
-          <div className="text-xs font-medium uppercase tracking-wide text-[var(--ink-4)]">
-            重点问题
-          </div>
-          {selectedQuestions.length === 2 ? (
-            <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-[var(--ink-2)]">
-              {selectedQuestions.map((q) => (
-                <li key={q.number}>
-                  第 {q.number} 题 · {q.question || "（题目缺失）"}
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <div className="mt-2 text-sm text-[var(--danger)]">
-              重点问题不足两道，请回到上一步重新选择。
+        <SummaryRows rows={rows} />
+
+        {questionStepDef && selectedQuestions && (
+          <div className="mt-3 border-t border-[var(--border)] pt-3">
+            <div className="text-xs font-medium uppercase tracking-wide text-[var(--ink-4)]">
+              重点问题
             </div>
-          )}
-        </div>
+            {selectedQuestions.length >= (questionStepDef.min_items ?? 0) ? (
+              <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-[var(--ink-2)]">
+                {selectedQuestions.map((q) => (
+                  <li key={q.number}>
+                    第 {q.number} 题 · {q.question || "（题目缺失）"}
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <div className="mt-2 text-sm text-[var(--danger)]">
+                重点问题数量不足，请回到上一步重新选择。
+              </div>
+            )}
+          </div>
+        )}
       </div>
       <Notice tone="info">
-        提交后将固定使用 contract_version=report-job-input-v1 和 output_format=docx。
+        提交后将使用 contract_version=report-job-input-v2 和 output_format=docx。
       </Notice>
     </div>
   );

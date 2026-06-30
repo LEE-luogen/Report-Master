@@ -227,7 +227,7 @@ class TemplateServiceAPITest(unittest.TestCase):
         self.assertEqual(body["service"], "template-service")
 
     def test_scan_returns_placeholder_manifest(self) -> None:
-        resp = self.client.post("/scan", json={})
+        resp = self.client.post("/scan", json={"renderer_id": "fix-jlk-efficacy-docx-v1"})
         self.assertEqual(resp.status_code, 200, msg=resp.text)
         body = resp.json()
         self.assertIn("request_id", body)
@@ -252,7 +252,7 @@ class TemplateServiceAPITest(unittest.TestCase):
         b64 = base64.b64encode(empty_docx.read_bytes()).decode("ascii")
         resp = self.client.post(
             "/scan",
-            json={"template_docx_base64": b64},
+            json={"template_docx_base64": b64, "renderer_id": "fix-jlk-efficacy-docx-v1"},
         )
         self.assertEqual(resp.status_code, 200, msg=resp.text)
         body = resp.json()
@@ -270,6 +270,7 @@ class TemplateServiceAPITest(unittest.TestCase):
             "/preflight",
             json={
                 "content_v1": broken,
+                "renderer_id": "fix-jlk-efficacy-docx-v1",
                 "template_type": "用药体验与疗效反馈",
             },
         )
@@ -282,6 +283,7 @@ class TemplateServiceAPITest(unittest.TestCase):
             "/preflight",
             json={
                 "content_v1": sample_content_v1(),
+                "renderer_id": "fix-jlk-efficacy-docx-v1",
                 "template_type": "INVALID_TEMPLATE_TYPE",
             },
         )
@@ -300,6 +302,7 @@ class TemplateServiceAPITest(unittest.TestCase):
             "/render",
             json={
                 "content_v1": content,
+                "renderer_id": "fix-jlk-efficacy-docx-v1",
                 "template_type": "用药体验与疗效反馈",
                 "output_filename": "test.docx",
             },
@@ -315,6 +318,255 @@ class TemplateServiceAPITest(unittest.TestCase):
             out.write_bytes(data)
             validation = validate_docx_output(out)
             self.assertEqual(validation["status"], "ok", msg=validation)
+
+
+# ───────────────────────── Kangcai fixtures & tests ─────────────────────────
+
+
+def kangcai_content_v1(sample_size: int = 941) -> dict:
+    """Build a minimal valid Kangcai envelope (10 questions, sample=941).
+
+    Matches what content-service produces for the failing production task
+    described in the audit (10 questions, total 941 per question).
+    """
+    questions_per_dim = 5
+    total_questions = 10
+    dimensions = []
+    for dim_idx in range(total_questions // questions_per_dim):
+        dim_questions = []
+        for q_offset in range(questions_per_dim):
+            q_num = dim_idx * questions_per_dim + q_offset + 1
+            dim_questions.append(
+                {
+                    "question_ref": f"q{q_num:02d}",
+                    "source_number": q_num,
+                    "display_number": q_offset + 1,
+                    "analysis_title": f"题目{q_num}分析",
+                    "question_text": f"问题{q_num}的描述文本？",
+                    "table": {
+                        "headers": ["分类", "评价标准", "患者人数", "占比"],
+                        "rows": [
+                            [f"选项A", f"选项A", str(int(sample_size * 0.5)), "50%"],
+                            [f"选项B", f"选项B", str(int(sample_size * 0.3)), "30%"],
+                            [f"选项C", f"选项C", str(sample_size - int(sample_size * 0.5) - int(sample_size * 0.3)), "20%"],
+                        ],
+                    },
+                    "insights": [f"题目{q_num}的洞察文本，描述本题的分析结论。"],
+                }
+            )
+        dimensions.append(
+            {
+                "dimension_ref": f"d{dim_idx + 1:02d}",
+                "name": f"维度{dim_idx + 1}",
+                "questions": dim_questions,
+            }
+        )
+
+    return {
+        "contract_version": "report-content-envelope-v1",
+        "profile_id": "jiangsu-kangcai-patient-questionnaire",
+        "profile_version": "1.0.0",
+        "content_schema": "jiangsu-kangcai-content-v1",
+        "meta": {
+            "report_title": "心达康胶囊患者问卷调研报告",
+            "product": "心达康胶囊",
+            "region": "安徽省",
+            "survey_period": "2026年5月1日——2026年5月31日",
+            "survey_period_display": "2026年5月1日-5月31日",
+            "sample_size": sample_size,
+            "theme": "心达康胶囊患者用药体验调研",
+            "service_provider": "江苏康彩",
+            "template_type": "kangcai-patient-questionnaire",
+        },
+        "content": {
+            "report_meta": {
+                "theme": "心达康胶囊患者用药体验调研",
+                "brand": "江苏康彩",
+                "service_provider": "江苏康彩",
+            },
+            "overview": "本报告旨在分析心达康胶囊患者用药体验。",
+            "background": [
+                "本次调研覆盖安徽省，调研时间为2026年5月。",
+                f"共收集有效问卷{sample_size}份。",
+            ],
+            "objectives": [
+                "了解心达康胶囊患者用药体验和满意度。",
+                "分析患者用药过程中的痛点和需求。",
+            ],
+            "dimensions": dimensions,
+            "summary": {
+                "overall": "综合分析患者用药体验整体表现良好。",
+                "strengths": ["产品疗效认可度较高。", "安全性得到信任。"],
+                "gaps": ["用药便利性有待提升。", "信息获取渠道不足。"],
+                "recommendations": ["优化用药指导。", "加强患者教育。"],
+                "outlook": ["持续关注患者需求。", "加强医患沟通。"],
+            },
+        },
+        "quality": {
+            "status": "passed",
+            "errors": [],
+            "warnings": [],
+        },
+    }
+
+
+class KangcaiRendererTest(unittest.TestCase):
+    """End-to-end tests for the Kangcai renderer route."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.client = TestClient(app)
+
+    def test_render_happy_path(self) -> None:
+        """康彩 fixture（10题×941）/render 应返回 200 并包含正确数据。"""
+        content = kangcai_content_v1(sample_size=941)
+        resp = self.client.post(
+            "/render",
+            json={
+                "content_v1": content,
+                "renderer_id": "kangcai-docx-v1",
+                "template_type": "kangcai-patient-questionnaire",
+                "output_filename": "kangcai-test.docx",
+            },
+        )
+        self.assertEqual(resp.status_code, 200, msg=resp.text)
+        body = resp.json()
+        data = base64.b64decode(body["data"]["docx_base64"])
+
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "kangcai.docx"
+            out.write_bytes(data)
+            # Inspect the rendered docx contents.
+            from docx import Document
+            doc = Document(str(out))
+            all_text = "\n".join(p.text for p in doc.paragraphs)
+            for table in doc.tables:
+                for row in table.rows:
+                    for cell in row.cells:
+                        for para in cell.paragraphs:
+                            all_text += "\n" + para.text
+
+            # Sample size and product must appear.
+            self.assertIn("941", all_text)
+            self.assertIn("心达康胶囊", all_text)
+            self.assertIn("2026年5月1日-5月31日", all_text)
+
+            # All 10 question analyses must be present.
+            for q_num in range(1, 11):
+                self.assertIn(f"题目{q_num}分析", all_text, msg=f"missing 题目{q_num}分析")
+
+            # No leftover tokens or prototype markers.
+            self.assertNotIn("{{", all_text)
+            self.assertNotIn("__TPL_", all_text)
+            self.assertNotIn("None", all_text)
+            # Quick sanity: at least one data table per question.
+            self.assertGreaterEqual(len(doc.tables), 10)
+
+    def test_render_missing_sample_size_returns_validation_error(self) -> None:
+        """康彩 envelope 缺失 sample_size 时返回 400 VALIDATION_ERROR，
+        而不是 TEMPLATE_RENDER_FAILED 或 500。"""
+        content = kangcai_content_v1()
+        content["meta"]["sample_size"] = None
+        resp = self.client.post(
+            "/render",
+            json={
+                "content_v1": content,
+                "renderer_id": "kangcai-docx-v1",
+                "template_type": "kangcai-patient-questionnaire",
+            },
+        )
+        self.assertEqual(resp.status_code, 400, msg=resp.text)
+        body = resp.json()
+        self.assertEqual(body["error"]["code"], "VALIDATION_ERROR")
+        # Field path must be surfaced so the operator can find the missing field.
+        details = body["error"].get("details", [])
+        flat = " ".join(str(d) for d in details)
+        self.assertIn("sample_size", flat)
+
+    def test_render_missing_dimensions_returns_validation_error(self) -> None:
+        """康彩 envelope 缺失 dimensions 时同样返回 VALIDATION_ERROR。"""
+        content = kangcai_content_v1()
+        content["content"]["dimensions"] = []
+        resp = self.client.post(
+            "/render",
+            json={
+                "content_v1": content,
+                "renderer_id": "kangcai-docx-v1",
+                "template_type": "kangcai-patient-questionnaire",
+            },
+        )
+        self.assertEqual(resp.status_code, 400, msg=resp.text)
+        body = resp.json()
+        self.assertEqual(body["error"]["code"], "VALIDATION_ERROR")
+
+
+class RendererRegistryTest(unittest.TestCase):
+    """Ensure the registry differentiates renderer implementations."""
+
+    def test_two_renderer_ids_map_to_different_implementations(self) -> None:
+        from scripts.renderer_registry import get_renderer
+
+        legacy = get_renderer("fix-jlk-efficacy-docx-v1")
+        kangcai = get_renderer("kangcai-docx-v1")
+
+        # Each entry must have its own adapter and factory.
+        self.assertIsNotNone(legacy.content_adapter)
+        self.assertIsNotNone(legacy.renderer_factory)
+        self.assertIsNotNone(kangcai.content_adapter)
+        self.assertIsNotNone(kangcai.renderer_factory)
+
+        # They must be distinct callables, not the same function.
+        self.assertIsNot(legacy.content_adapter, kangcai.content_adapter)
+        self.assertIsNot(legacy.renderer_factory, kangcai.renderer_factory)
+
+        # Spot-check that Fix-JLK still uses the legacy renderer.
+        from scripts.render_from_template import TemplateRenderer
+        from scripts.kangcai_renderer import KangcaiRenderer
+        legacy_instance = legacy.renderer_factory(
+            legacy.template_docx_path,
+            {"meta": {"product": "x"}},  # not actually rendered
+        )
+        self.assertIsInstance(legacy_instance, TemplateRenderer)
+
+        kangcai_instance = kangcai.renderer_factory(
+            kangcai.template_docx_path,
+            {
+                "meta": {
+                    "product": "心达康胶囊",
+                    "region": "安徽省",
+                    "survey_period_display": "2026年5月",
+                    "sample_size": 941,
+                    "theme": "",
+                    "service_provider": "江苏康彩",
+                },
+                "report_meta": {"theme": "", "brand": "江苏康彩", "service_provider": "江苏康彩"},
+                "overview": "x",
+                "background": ["x"],
+                "objectives": ["x"],
+                "dimensions": [],
+                "summary": {
+                    "overall": "x",
+                    "strengths": ["x"],
+                    "gaps": ["x"],
+                    "recommendations": ["x"],
+                    "outlook": ["x"],
+                },
+            },
+        )
+        self.assertIsInstance(kangcai_instance, KangcaiRenderer)
+
+    def test_unknown_renderer_id_returns_validation_error(self) -> None:
+        client = TestClient(app)
+        resp = client.post(
+            "/render",
+            json={
+                "content_v1": kangcai_content_v1(),
+                "renderer_id": "unknown-renderer",
+                "template_type": "kangcai-patient-questionnaire",
+            },
+        )
+        self.assertEqual(resp.status_code, 400, msg=resp.text)
+        self.assertEqual(resp.json()["error"]["code"], "VALIDATION_ERROR")
 
 
 if __name__ == "__main__":
