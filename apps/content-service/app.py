@@ -61,6 +61,7 @@ from scripts.error_codes import ErrorCode as ErrorCodeClass, ErrorSeverity, get_
 from scripts.profile_registry import get_producer, get_preflight, get_profile, list_profiles  # noqa: E402
 import profiles.fix_jlk.producer  # noqa: E402 — triggers profile registration
 import profiles.kangcai.producer  # noqa: E402 — triggers kangcai profile registration
+import profiles.kangcai.producer_v2  # noqa: E402 — Phase 4: register kangcai v2
 
 
 logger = logging.getLogger("content_service")
@@ -90,14 +91,17 @@ class QuestionnairePayload(BaseModel):
 class GenerateRequest(BaseModel):
     """content-service /generate 入参契约。
 
-    report_content_md 是 AI 生成的草稿 markdown（含 YAML frontmatter）。
-    meta_overrides 用于业务侧覆盖 product/region/survey_period 等可选字段。
-    profile_id 用于路由到指定的 content producer；为空时走默认流程。
+    Phase 4 update: ``draft`` is the new discriminated draft body.
+    Legacy ``report_content_md`` continues to work for Markdown profiles
+    (Fix-JLK). Kangcai v2 must use ``draft={"format":"json","content":...}``;
+    sending Markdown to a JSON profile returns DRAFT_FORMAT_MISMATCH.
     """
 
     questionnaire: QuestionnairePayload
-    report_content_md: str = Field(..., min_length=1)
+    report_content_md: str | None = Field(default=None, min_length=1)
+    draft: dict[str, Any] | None = None
     profile_id: str | None = None
+    profile_version: str | None = None
     product: str | None = None
     region: str | None = None
     survey_period: str | None = None
@@ -105,6 +109,21 @@ class GenerateRequest(BaseModel):
     valid_count: int | None = Field(default=None, ge=0)
     service_unit: str | None = None
     theme: str | None = None
+
+
+class GenerateDraftRequest(BaseModel):
+    """Phase 4: profile-agnostic draft generator request."""
+
+    questionnaire: QuestionnairePayload
+    profile_id: str
+    profile_version: str | None = None
+    product: str | None = None
+    region: str | None = None
+    survey_period: str | None = None
+    sample_size: int | None = Field(default=None, ge=1)
+    service_unit: str | None = None
+    theme: str | None = None
+    key_issue_question_refs: list[str] | None = None
 
 
 class PreflightRequest(BaseModel):
@@ -403,22 +422,140 @@ async def preflight(request: Request, body: PreflightRequest) -> JSONResponse:
 
 @app.post("/generate")
 async def generate(request: Request, body: GenerateRequest) -> JSONResponse:
-    """生成 structured_content.v1.json。
+    """生成 structured_content.v1.json 或 v2 envelope。
 
-    新控制流（生成与质检解耦）：
-      1. 解析 markdown → meta + content
-      2. 解析并校验 profile_id
-      3. 执行对应 Profile 的 preflight（或默认预检）
-      4. P0 安全的确定性处理（空白规范化、标点修复、Markdown 围栏清除、字母选项转中文）
-      5. 内容质检并记录 warnings（不再阻断生成）
-      6. 构建 structured_content
-      7. 返回 200 + quality.warnings
-
-    只有 BLOCKER 级别的错误（技术上无法生成文件）才返回 4xx/5xx。
-    REVIEW_REQUIRED 和 INFO 级别的错误返回 200 + warnings。
+    Phase 4 dispatch:
+      * If ``draft`` is supplied with ``format=="json"``, route to the
+        versioned profile entry (or default if no version) and run the
+        JSON producer directly. No Markdown parsing is attempted.
+      * Otherwise the legacy Markdown path runs unchanged.
     """
     request_id = request.state.request_id
     start = time.perf_counter()
+
+    # ── Phase 4: JSON draft path ──
+    if body.draft is not None:
+        draft_format = (body.draft.get("format") or "").lower()
+        draft_content = body.draft.get("content")
+
+        if not body.profile_id:
+            return _error_response(
+                status_code=422,
+                code=ErrorCode.VALIDATION_ERROR,
+                message="profile_id is required when ``draft`` is provided",
+                request_id=request_id,
+            )
+
+        # Resolve profile (versioned when requested)
+        try:
+            if body.profile_version:
+                from scripts.profile_registry import get_profile_versioned
+                profile = get_profile_versioned(body.profile_id, body.profile_version)
+            else:
+                profile = get_profile(body.profile_id)
+        except KeyError as exc:
+            return _error_response(
+                status_code=400,
+                code=ErrorCode.VALIDATION_ERROR,
+                message=str(exc),
+                request_id=request_id,
+            )
+
+        if profile.draft_format != draft_format:
+            return _error_response(
+                status_code=400,
+                code="DRAFT_FORMAT_MISMATCH",
+                message=(
+                    f"profile {profile.profile_id}@{profile.profile_version or 'default'} "
+                    f"requires draft_format={profile.draft_format!r}, got {draft_format!r}"
+                ),
+                request_id=request_id,
+            )
+
+        if draft_format == "json":
+            if not isinstance(draft_content, (dict, str)):
+                return _error_response(
+                    status_code=422,
+                    code=ErrorCode.VALIDATION_ERROR,
+                    message="draft.content must be a JSON object or JSON string",
+                    request_id=request_id,
+                )
+            # Normalise: producer accepts a dict.
+            if isinstance(draft_content, str):
+                from profiles.kangcai.producer_v2 import _parse_json_draft
+                try:
+                    draft_content = _parse_json_draft(draft_content)
+                except PreflightError as exc:
+                    return JSONResponse(
+                        status_code=400,
+                        content={
+                            "error": {
+                                "code": ErrorCode.VALIDATION_ERROR,
+                                "message": "draft.content is not valid JSON",
+                                "details": exc.result.get("errors", []),
+                            },
+                            "request_id": request_id,
+                        },
+                    )
+
+            questionnaire = body.questionnaire.model_dump()
+            try:
+                envelope = profile.producer(
+                    questionnaire,
+                    {},  # legacy meta (unused for v2)
+                    draft_content,
+                    product=body.product,
+                    region=body.region,
+                    survey_period=body.survey_period,
+                    sample_size=body.sample_size,
+                    valid_count=body.valid_count,
+                    service_unit=body.service_unit,
+                    theme=body.theme,
+                )
+            except PreflightError as exc:
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "error": {
+                            "code": ErrorCode.CONTENT_PREFLIGHT_FAILED,
+                            "message": "内容预检失败",
+                            "details": exc.result.get("errors", []),
+                        },
+                        "request_id": request_id,
+                    },
+                )
+            except Exception as exc:
+                return _error_response(
+                    status_code=500,
+                    code=ErrorCode.CONTENT_GENERATION_FAILED,
+                    message=f"内容生成失败：{type(exc).__name__}",
+                    request_id=request_id,
+                )
+
+            elapsed = round(time.perf_counter() - start, 6)
+            envelope.setdefault("timings", {})["generate_total"] = elapsed
+            return JSONResponse(
+                status_code=200,
+                content={"data": envelope, "request_id": request_id},
+            )
+
+        # Other discriminated formats reserved for the future.
+        return _error_response(
+            status_code=400,
+            code=ErrorCode.VALIDATION_ERROR,
+            message=f"draft.format={draft_format!r} not supported",
+            request_id=request_id,
+        )
+
+    # ── Legacy Markdown path (unchanged behaviour) ──
+    if not body.report_content_md:
+        return _error_response(
+            status_code=422,
+            code=ErrorCode.VALIDATION_ERROR,
+            message="either ``report_content_md`` or ``draft`` is required",
+            request_id=request_id,
+            details=["body.report_content_md: missing", "body.draft: missing"],
+        )
 
     try:
         meta, content = _parse_markdown(body.report_content_md)
@@ -882,6 +1019,257 @@ async def generate_markdown_stream_endpoint(
 
 
 # ──────────────────────────── 启动入口 ────────────────────────────
+
+# ──────────────────────────── Phase 4: generic draft API ────────────────────────────
+
+
+def _resolve_profile_for_draft(profile_id: str, profile_version: str | None):
+    if profile_version:
+        from scripts.profile_registry import get_profile_versioned
+        return get_profile_versioned(profile_id, profile_version)
+    return get_profile(profile_id)
+
+
+@app.post("/generate-draft")
+async def generate_draft(request: Request, body: GenerateDraftRequest) -> JSONResponse:
+    """Profile-agnostic draft generator.
+
+    Returns ``{"format":"markdown","content":"..."}`` or
+    ``{"format":"json","content":{...}}``.
+    """
+    request_id = request.state.request_id
+    start = time.perf_counter()
+
+    try:
+        profile = _resolve_profile_for_draft(body.profile_id, body.profile_version)
+    except KeyError as exc:
+        return _error_response(
+            status_code=400,
+            code=ErrorCode.VALIDATION_ERROR,
+            message=str(exc),
+            request_id=request_id,
+        )
+
+    questionnaire = body.questionnaire.model_dump()
+
+    if profile.draft_format == "json":
+        if profile.draft_generator is None:
+            return _error_response(
+                status_code=400,
+                code=ErrorCode.VALIDATION_ERROR,
+                message=f"profile {profile.profile_id} v{profile.profile_version} has no draft_generator",
+                request_id=request_id,
+            )
+        try:
+            draft = profile.draft_generator(
+                questionnaire,
+                product=body.product or "",
+                region=body.region or "",
+                survey_period=body.survey_period or "",
+                sample_size=body.sample_size,
+                service_unit=body.service_unit,
+                theme=body.theme,
+                key_issue_question_refs=body.key_issue_question_refs,
+            )
+        except ValueError as exc:
+            return _error_response(
+                status_code=400,
+                code="CONTENT_GENERATION_FAILED",
+                message=str(exc),
+                request_id=request_id,
+            )
+        except Exception as exc:
+            return _error_response(
+                status_code=500,
+                code="CONTENT_GENERATION_FAILED",
+                message=f"draft generation failed: {type(exc).__name__}: {exc}",
+                request_id=request_id,
+            )
+        elapsed = round(time.perf_counter() - start, 6)
+        return JSONResponse(
+            status_code=200,
+            content={
+                "data": {
+                    "format": "json",
+                    "content": draft,
+                    "profile_id": profile.profile_id,
+                    "profile_version": profile.profile_version,
+                    "timings": {"generate_draft_total": elapsed},
+                },
+                "request_id": request_id,
+            },
+        )
+
+    # Markdown path delegates to the existing markdown generator.
+    try:
+        gen = profile.markdown_generator
+        if gen is None:
+            from scripts.generate_markdown import generate_report_content_markdown as gen
+        markdown = gen(
+            questionnaire,
+            product=body.product or "",
+            region=body.region or "",
+            survey_period=body.survey_period or "",
+            sample_size=body.sample_size,
+            service_unit=body.service_unit,
+            theme=body.theme,
+            key_issue_question_refs=body.key_issue_question_refs,
+        )
+    except ValueError as exc:
+        return _error_response(
+            status_code=400,
+            code="CONTENT_GENERATION_FAILED",
+            message=str(exc),
+            request_id=request_id,
+        )
+    except Exception as exc:
+        return _error_response(
+            status_code=500,
+            code="CONTENT_GENERATION_FAILED",
+            message=f"draft generation failed: {type(exc).__name__}: {exc}",
+            request_id=request_id,
+        )
+    elapsed = round(time.perf_counter() - start, 6)
+    return JSONResponse(
+        status_code=200,
+        content={
+            "data": {
+                "format": "markdown",
+                "content": markdown,
+                "profile_id": profile.profile_id,
+                "profile_version": profile.profile_version,
+                "timings": {"generate_draft_total": elapsed},
+            },
+            "request_id": request_id,
+        },
+    )
+
+
+@app.post("/generate-draft-stream")
+async def generate_draft_stream(request: Request, body: GenerateDraftRequest) -> StreamingResponse:
+    """Profile-agnostic streaming draft generator (NDJSON).
+
+    Events carry an explicit ``format`` discriminator so the worker can
+    persist ``.md`` or ``.json`` artifacts without hard-coding profile
+    IDs.
+    """
+    request_id = request.state.request_id
+    questionnaire = body.questionnaire.model_dump()
+
+    def event_stream():
+        offset = 0
+        try:
+            profile = _resolve_profile_for_draft(body.profile_id, body.profile_version)
+        except KeyError as exc:
+            yield (
+                '{"type":"error","format":"' + ("json" if False else "markdown") + '","code":"VALIDATION_ERROR","message":'
+                + _json_dumps_str(str(exc))
+                + "}\n"
+            )
+            return
+
+        fmt = profile.draft_format
+
+        if fmt == "json":
+            stream_gen = profile.draft_stream_generator
+            if stream_gen is None:
+                yield (
+                    '{"type":"error","format":"json","code":"VALIDATION_ERROR","message":'
+                    + _json_dumps_str(
+                        f"profile {profile.profile_id}@{profile.profile_version} has no draft_stream_generator"
+                    )
+                    + "}\n"
+                )
+                return
+            try:
+                for kind, payload in stream_gen(
+                    questionnaire,
+                    product=body.product or "",
+                    region=body.region or "",
+                    survey_period=body.survey_period or "",
+                    sample_size=body.sample_size,
+                    service_unit=body.service_unit,
+                    theme=body.theme,
+                ):
+                    if kind == "delta":
+                        chunk = str(payload)
+                        yield (
+                            '{"type":"content.delta","format":"json","offset":'
+                            f"{offset},"
+                            + '"text":'
+                            + _json_dumps_str(chunk)
+                            + "}\n"
+                        )
+                        offset += len(chunk)
+                    elif kind == "completed":
+                        import json as _json
+                        text = _json.dumps(payload, ensure_ascii=False)
+                        yield (
+                            '{"type":"content.completed","format":"json","length":'
+                            f"{len(text)},"
+                            + '"content":' + text + "}\n"
+                        )
+            except ValueError as exc:
+                yield (
+                    '{"type":"error","format":"json","code":"CONTENT_GENERATION_FAILED","message":'
+                    + _json_dumps_str(str(exc))
+                    + "}\n"
+                )
+            except Exception as exc:
+                yield (
+                    '{"type":"error","format":"json","code":"CONTENT_GENERATION_FAILED","message":'
+                    + _json_dumps_str(f"{type(exc).__name__}: {exc}")
+                    + "}\n"
+                )
+            return
+
+        # Markdown path
+        stream_gen = profile.markdown_stream_generator
+        if stream_gen is None:
+            stream_gen = stream_report_content_markdown
+        try:
+            for kind, payload in stream_gen(
+                questionnaire,
+                product=body.product or "",
+                region=body.region or "",
+                survey_period=body.survey_period or "",
+                sample_size=body.sample_size,
+                service_unit=body.service_unit,
+                theme=body.theme,
+                key_issue_question_refs=body.key_issue_question_refs,
+            ):
+                if kind == "delta":
+                    chunk = str(payload)
+                    yield (
+                        '{"type":"content.delta","format":"markdown","offset":'
+                        f"{offset},"
+                        + '"text":'
+                        + _json_dumps_str(chunk)
+                        + "}\n"
+                    )
+                    offset += len(chunk)
+                elif kind == "completed":
+                    final = str(payload)
+                    yield (
+                        '{"type":"content.completed","format":"markdown","length":'
+                        f"{len(final)},"
+                        + '"content":'
+                        + _json_dumps_str(final)
+                        + "}\n"
+                    )
+        except Exception as exc:
+            yield (
+                '{"type":"error","format":"markdown","code":"CONTENT_GENERATION_FAILED","message":'
+                + _json_dumps_str(f"{type(exc).__name__}: {exc}")
+                + "}\n"
+            )
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="application/x-ndjson",
+        headers={"X-Request-ID": request_id},
+    )
+
 
 if __name__ == "__main__":
     import uvicorn
