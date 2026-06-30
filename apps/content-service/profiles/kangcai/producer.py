@@ -476,7 +476,8 @@ register_profile(
         markdown_stream_generator=lambda *args, **kwargs: _kangcai_stream_markdown(
             *args, **kwargs
         ),
-    )
+    ),
+    set_default=False,
 )
 
 

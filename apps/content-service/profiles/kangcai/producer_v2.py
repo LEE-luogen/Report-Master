@@ -502,11 +502,10 @@ def kangcai_v2_generate_draft(
 
 
 # ---------------------------------------------------------------------------
-# Register the v2 profile. Note: this re-registers under the same
-# profile_id as v1; legacy callers that don't pass a version still resolve
-# here. The versioned index keeps v1 and v2 distinguishable. v1 producer
-# still loads (apps/content-service/profiles/kangcai/producer.py) and we
-# do not remove it — Phase 10 will.
+# Register the v2 profile as the default. The versioned index keeps v1
+# and v2 distinguishable. v1 producer still loads
+# (apps/content-service/profiles/kangcai/producer.py) with
+# set_default=False; Phase 10 cleanup will remove it.
 
 register_profile(
     ProfileEntry(
@@ -522,5 +521,5 @@ register_profile(
         draft_stream_generator=kangcai_v2_stream_draft,
         profile_version=PROFILE_VERSION,
     ),
-    set_default=False,
+    set_default=True,
 )

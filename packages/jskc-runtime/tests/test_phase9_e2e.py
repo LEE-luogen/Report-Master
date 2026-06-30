@@ -307,16 +307,17 @@ class FixJlkRegressionTests(unittest.TestCase):
         # Import producer modules to trigger register_profile() side-effects
         import profiles.fix_jlk.producer  # noqa: F401
         import profiles.kangcai.producer  # noqa: F401
+        import profiles.kangcai.producer_v2  # noqa: F401
 
     def test_fix_jlk_profile_still_registered_as_markdown(self):
         from scripts.profile_registry import get_profile
         entry = get_profile("fix-jlk-patient-questionnaire")
         self.assertEqual(entry.draft_format, "markdown")
 
-    def test_kangcai_v1_still_default(self):
+    def test_kangcai_v2_is_default(self):
         from scripts.profile_registry import get_profile
         entry = get_profile("jiangsu-kangcai-patient-questionnaire")
-        self.assertEqual(entry.content_schema, "jiangsu-kangcai-content-v1")
+        self.assertEqual(entry.content_schema, "jiangsu-kangcai-content-v2")
 
 
 class SyncToolRegressionTests(unittest.TestCase):

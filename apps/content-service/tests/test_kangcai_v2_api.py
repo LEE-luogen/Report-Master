@@ -269,11 +269,11 @@ class FixJlkRegressionTests(unittest.TestCase):
         entry = get_profile("fix-jlk-patient-questionnaire")
         self.assertEqual(entry.draft_format, "markdown")
 
-    def test_kangcai_default_remains_v1(self):
+    def test_kangcai_default_is_v2(self):
         from scripts.profile_registry import get_profile
         entry = get_profile("jiangsu-kangcai-patient-questionnaire")
-        # v1 producer is still default; v2 is only reachable by version
-        self.assertEqual(entry.content_schema, "jiangsu-kangcai-content-v1")
+        # Phase 10: v2 is now the default
+        self.assertEqual(entry.content_schema, "jiangsu-kangcai-content-v2")
 
 
 if __name__ == "__main__":

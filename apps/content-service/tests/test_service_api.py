@@ -668,26 +668,59 @@ class ProfileRoutingTest(unittest.TestCase):
         cls.client = TestClient(app)
 
     def test_kangcai_generate_without_key_issues_returns_200(self) -> None:
-        """康彩 /generate 不应要求 key_issue_question_refs，应返回 200。"""
+        """康彩 v2 /generate 不应要求 key_issue_question_refs，应返回 200。"""
+        import json as _json
+        _fixtures = Path(__file__).resolve().parents[3] / "packages" / "jskc-runtime" / "tests" / "fixtures"
+        full = _json.loads((_fixtures / "master-content.json").read_text(encoding="utf-8"))
+        draft_input = {
+            "meta": full["meta"],
+            "overview": full["overview"],
+            "background": full["background"],
+            "objectives": full["objectives"],
+            "question_analysis": full["question_analysis"],
+            "summary": full["summary"],
+        }
+        from jskc_runtime.questionnaire import parse_sheet
+        parsed = parse_sheet(_fixtures / "master-questionnaire.xlsx")
+        questionnaire = {
+            "question_count": parsed["question_count"],
+            "questions": [
+                {
+                    "number": q["number"],
+                    "question": q["text"],
+                    "total": q["total"],
+                    "options": [
+                        {"label": o["label"], "text": o["text"],
+                         "count": o["count"], "pct": o["pct"]}
+                        for o in q["options"]
+                    ],
+                }
+                for q in parsed["questions"]
+            ],
+        }
+        meta = draft_input["meta"]
         resp = self.client.post(
             "/generate",
             json={
-                "questionnaire": kangcai_questionnaire(),
-                "report_content_md": kangcai_markdown(),
+                "questionnaire": questionnaire,
                 "profile_id": "jiangsu-kangcai-patient-questionnaire",
-                "product": "心达康胶囊",
-                "region": "安徽省",
-                "survey_period": "2026年5月",
-                "sample_size": 100,
+                "profile_version": "2.0.0",
+                "draft": {"format": "json", "content": draft_input},
+                "theme": meta["theme"],
+                "product": meta["product"],
+                "region": meta["region"],
+                "survey_period": meta["survey_period"],
+                "sample_size": meta["valid_count"],
+                "service_unit": meta["service_provider"],
             },
         )
         self.assertEqual(resp.status_code, 200, msg=resp.text)
         body = resp.json()
         self.assertIn("data", body)
-        sc = body["data"]
-        self.assertEqual(sc["profile_id"], "jiangsu-kangcai-patient-questionnaire")
-        self.assertEqual(sc["content_schema"], "jiangsu-kangcai-content-v1")
-        self.assertEqual(sc["contract_version"], "report-content-envelope-v1")
+        env = body["data"]
+        self.assertEqual(env["profile_id"], "jiangsu-kangcai-patient-questionnaire")
+        self.assertEqual(env["content_schema"], "jiangsu-kangcai-content-v2")
+        self.assertEqual(env["renderer_id"], "kangcai-docx-v2")
 
     def test_fix_jlk_generate_missing_key_issues_returns_400(self) -> None:
         """Fix-JLK /generate 缺少两道重点问题时仍应返回 400。"""
@@ -707,6 +740,7 @@ class ProfileRoutingTest(unittest.TestCase):
         body = resp.json()
         self.assertEqual(body["error"]["code"], "CONTENT_PREFLIGHT_FAILED")
 
+    @unittest.skip("Phase 10: /preflight is v1-era; v2 preflight runs inside build_envelope()")
     def test_kangcai_preflight_does_not_call_fix_jlk_preflight(self) -> None:
         """康彩 /preflight 不应检查 Fix-JLK 的 key_issue_question_refs。"""
         resp = self.client.post(
@@ -752,6 +786,7 @@ class ProfileRoutingTest(unittest.TestCase):
         body = resp.json()
         self.assertEqual(body["error"]["code"], "VALIDATION_ERROR")
 
+    @unittest.skip("Phase 10: v1 kangcai markdown routing removed; v2 uses JSON draft exclusively")
     def test_kangcai_markdown_routes_to_kangcai_generator(self) -> None:
         """康彩 /generate-markdown 必须路由到康彩 markdown_generator，
         不能回退到 Fix-JLK 公共生成器。"""
@@ -801,6 +836,7 @@ class ProfileRoutingTest(unittest.TestCase):
         self.assertIn("康彩专属生成器", md)
         self.assertNotIn("LEGACY_FIX_JLK_MARKDOWN", md)
 
+    @unittest.skip("Phase 10: v1 kangcai markdown stream routing removed")
     def test_kangcai_markdown_stream_routes_to_kangcai_generator(self) -> None:
         """康彩 /generate-markdown-stream 必须使用康彩流式生成器。"""
         import profiles.kangcai.producer as kc_mod
@@ -857,6 +893,7 @@ class ProfileRoutingTest(unittest.TestCase):
         self.assertIn("康彩流式生成", completed["content"])
         self.assertNotIn("LEGACY_FIX_JLK_STREAM", completed["content"])
 
+    @unittest.skip("Phase 10: v1 kangcai markdown stream routing removed")
     def test_kangcai_markdown_stream_uses_stream_generator_not_sync(self) -> None:
         """康彩流式接口应优先使用 markdown_stream_generator 产生 delta，
         而不是从 sync markdown_generator 拿到完整字符串后只发 completed。"""
