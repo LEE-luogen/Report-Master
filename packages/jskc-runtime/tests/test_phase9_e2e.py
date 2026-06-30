@@ -36,6 +36,25 @@ FIX = Path(__file__).resolve().parent / "fixtures"
 REAL = FIX / "real"
 
 
+def _find_monorepo_root() -> Path | None:
+    """Locate the Report Master monorepo root (contains apps/content-service).
+
+    Returns ``None`` for an isolated standalone Skill export, where the
+    monorepo-integration test classes below are skipped. This keeps a
+    single test file valid in both environments.
+    """
+    here = Path(__file__).resolve()
+    for anc in [here.parent, *here.parents]:
+        if (anc / "apps" / "content-service").is_dir():
+            return anc
+    return None
+
+
+MONOREPO_ROOT = _find_monorepo_root()
+MONOREPO_AVAILABLE = MONOREPO_ROOT is not None
+_REASON = "requires the Report Master monorepo (skipped in isolated Skill export)"
+
+
 ALL_SEVEN_THEMES = [
     "厄贝沙坦氢氯噻嗪片产品满意度调研 （患者版）",
     "厄贝沙坦氢氯噻嗪片-品牌知名度调研-患者",
@@ -297,11 +316,12 @@ class KangcaiPreviewStructureTests(unittest.TestCase):
                 self.assertNotIn(forbidden, all_text)
 
 
+@unittest.skipUnless(MONOREPO_AVAILABLE, _REASON)
 class FixJlkRegressionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import sys
-        cs_src = str(Path(__file__).resolve().parents[3] / "apps" / "content-service")
+        cs_src = str(MONOREPO_ROOT / "apps" / "content-service")
         if cs_src not in sys.path:
             sys.path.insert(0, cs_src)
         # Import producer modules to trigger register_profile() side-effects
@@ -319,6 +339,60 @@ class FixJlkRegressionTests(unittest.TestCase):
         self.assertEqual(entry.content_schema, "jiangsu-kangcai-content-v2")
 
 
+@unittest.skipUnless(MONOREPO_AVAILABLE, _REASON)
+class CrossLayerIdentifierConsistencyTests(unittest.TestCase):
+    """Phase-11 remediation: prove the four registration layers (package
+    API, content-service registry, web report-contracts, template-service
+    manifest) all agree on the kangcai v2 contract identifiers and that the
+    web registry default version points at v2."""
+
+    @classmethod
+    def setUpClass(cls):
+        import sys
+        cs_src = str(MONOREPO_ROOT / "apps" / "content-service")
+        if cs_src not in sys.path:
+            sys.path.insert(0, cs_src)
+        import profiles.kangcai.producer_v2  # noqa: F401
+
+    def _worktree(self) -> Path:
+        return MONOREPO_ROOT
+
+    def test_content_service_registry_matches_api(self):
+        from scripts.profile_registry import get_profile_versioned
+        entry = get_profile_versioned(PROFILE_ID, PROFILE_VERSION)
+        self.assertEqual(entry.profile_id, PROFILE_ID)
+        self.assertEqual(entry.profile_version, PROFILE_VERSION)
+        self.assertEqual(entry.content_schema, CONTENT_SCHEMA)
+        self.assertEqual(entry.draft_format, "json")
+
+    def test_web_registry_default_and_profile_match_api(self):
+        root = self._worktree()
+        registry = json.loads(
+            (root / "apps" / "web" / "report-contracts" / "registry" / "profiles.json").read_text(encoding="utf-8")
+        )
+        kc = registry["profiles"][PROFILE_ID]
+        self.assertEqual(kc["default_version"], PROFILE_VERSION)
+        profile_v2 = json.loads(
+            (root / "apps" / "web" / "report-contracts" / "profiles"
+             / PROFILE_ID / "v2" / "profile.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(profile_v2["profile_id"], PROFILE_ID)
+        self.assertEqual(profile_v2["profile_version"], PROFILE_VERSION)
+        self.assertEqual(profile_v2["content_schema"], CONTENT_SCHEMA)
+        self.assertEqual(profile_v2["renderer_id"], RENDERER_ID)
+
+    def test_template_service_manifest_matches_api(self):
+        root = self._worktree()
+        manifest = json.loads(
+            (root / "apps" / "template-service" / "templates" / "kangcai-v2"
+             / "manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["profile_id"], PROFILE_ID)
+        self.assertEqual(manifest["renderer_id"], RENDERER_ID)
+        self.assertEqual(manifest["content_schema"], CONTENT_SCHEMA)
+
+
+@unittest.skipUnless(MONOREPO_AVAILABLE, _REASON)
 class SyncToolRegressionTests(unittest.TestCase):
     def test_contract_sync_passes(self):
         import subprocess, sys as _sys
@@ -326,7 +400,7 @@ class SyncToolRegressionTests(unittest.TestCase):
         tool = PACKAGE_ROOT.parents[1] / "tools" / "sync_jskc_contracts.py"
         r = subprocess.run(
             [_sys.executable, str(tool), "--check"],
-            cwd=str(PACKAGE_ROOT.parents[3]),
+            cwd=str(MONOREPO_ROOT),
             capture_output=True,
             text=True,
         )
@@ -338,7 +412,7 @@ class SyncToolRegressionTests(unittest.TestCase):
         tool = PACKAGE_ROOT.parents[1] / "tools" / "sync_jskc_template.py"
         r = subprocess.run(
             [_sys.executable, str(tool), "--check"],
-            cwd=str(PACKAGE_ROOT.parents[3]),
+            cwd=str(MONOREPO_ROOT),
             capture_output=True,
             text=True,
         )

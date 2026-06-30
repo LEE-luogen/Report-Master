@@ -24,24 +24,51 @@ from jskc_runtime.schema_validation import (
 )
 
 WORKTREE_ROOT = PACKAGE_ROOT.parents[3]
-PROFILE_V2_DIR = (
-    WORKTREE_ROOT
-    / "apps"
-    / "web"
-    / "report-contracts"
-    / "profiles"
-    / "jiangsu-kangcai-patient-questionnaire"
-    / "v2"
-)
-REGISTRY_PATH = (
-    WORKTREE_ROOT
-    / "apps"
-    / "web"
-    / "report-contracts"
-    / "registry"
-    / "profiles.json"
-)
-SYNC_TOOL = WORKTREE_ROOT / "packages" / "jskc-runtime" / "tools" / "sync_jskc_contracts.py"
+
+
+def _find_monorepo_root() -> Path | None:
+    """Locate the Report Master monorepo root by searching ancestors for
+    ``apps/web/report-contracts``.
+
+    Returns ``None`` when this test runs from an isolated, exported
+    standalone Skill (no surrounding monorepo). Tests that depend on
+    monorepo-only artifacts are skipped in that case, so the very same
+    test file is the single source of truth for both environments.
+    """
+    here = Path(__file__).resolve()
+    for anc in [here.parent, *here.parents]:
+        if (anc / "apps" / "web" / "report-contracts").is_dir():
+            return anc
+    return None
+
+
+MONOREPO_ROOT = _find_monorepo_root()
+MONOREPO_AVAILABLE = MONOREPO_ROOT is not None
+_REASON = "requires the Report Master monorepo (skipped in isolated Skill export)"
+
+if MONOREPO_AVAILABLE:
+    PROFILE_V2_DIR = (
+        MONOREPO_ROOT
+        / "apps"
+        / "web"
+        / "report-contracts"
+        / "profiles"
+        / "jiangsu-kangcai-patient-questionnaire"
+        / "v2"
+    )
+    REGISTRY_PATH = (
+        MONOREPO_ROOT
+        / "apps"
+        / "web"
+        / "report-contracts"
+        / "registry"
+        / "profiles.json"
+    )
+    SYNC_TOOL = MONOREPO_ROOT / "packages" / "jskc-runtime" / "tools" / "sync_jskc_contracts.py"
+else:  # isolated export: placeholders never read (classes are skipped)
+    PROFILE_V2_DIR = WORKTREE_ROOT / "_missing_"
+    REGISTRY_PATH = WORKTREE_ROOT / "_missing_"
+    SYNC_TOOL = WORKTREE_ROOT / "_missing_"
 
 FIX = Path(__file__).resolve().parent / "fixtures"
 
@@ -51,12 +78,14 @@ class SchemaFilesPresenceTests(unittest.TestCase):
         self.assertTrue(INPUT_SCHEMA_PATH.exists())
         self.assertTrue(CONTENT_SCHEMA_PATH.exists())
 
+    @unittest.skipUnless(MONOREPO_AVAILABLE, _REASON)
     def test_profile_v2_files_exist(self):
         self.assertTrue((PROFILE_V2_DIR / "profile.json").exists())
         self.assertTrue((PROFILE_V2_DIR / "report-content-input.schema.json").exists())
         self.assertTrue((PROFILE_V2_DIR / "content.schema.json").exists())
 
 
+@unittest.skipUnless(MONOREPO_AVAILABLE, _REASON)
 class ProfileV2RegistrationTests(unittest.TestCase):
     def setUp(self):
         self.registry = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
@@ -67,10 +96,27 @@ class ProfileV2RegistrationTests(unittest.TestCase):
         self.assertIn("1.0.0", kc["versions"])
         self.assertIn("2.0.0", kc["versions"])
 
-    def test_registry_default_remains_v1(self):
+    def test_registry_default_is_v2(self):
         kc = self.registry["profiles"][PROFILE_ID]
-        # Phase 3 hard rule: default is still v1 until phase 9/10
-        self.assertEqual(kc["default_version"], "1.0.0")
+        # Phase 10 flip: v1 runtime implementation deleted, v2 is the sole
+        # production path, so the registry default must point at 2.0.0.
+        self.assertEqual(kc["default_version"], PROFILE_VERSION)
+        self.assertEqual(kc["default_version"], "2.0.0")
+
+    def test_registry_default_matches_api_constants(self):
+        """Cross-layer drift guard: registry default must equal the
+        package's authoritative PROFILE_VERSION."""
+        kc = self.registry["profiles"][PROFILE_ID]
+        default_rel = kc["versions"][kc["default_version"]]
+        default_profile = json.loads(
+            (REGISTRY_PATH.parents[1] / default_rel / "profile.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(default_profile["profile_id"], PROFILE_ID)
+        self.assertEqual(default_profile["profile_version"], PROFILE_VERSION)
+        self.assertEqual(default_profile["content_schema"], CONTENT_SCHEMA)
+        self.assertEqual(default_profile["renderer_id"], RENDERER_ID)
 
     def test_profile_v2_identifiers(self):
         self.assertEqual(self.profile["profile_id"], PROFILE_ID)
@@ -80,6 +126,7 @@ class ProfileV2RegistrationTests(unittest.TestCase):
         self.assertEqual(self.profile["draft_format"], "json")
 
 
+@unittest.skipUnless(MONOREPO_AVAILABLE, _REASON)
 class SyncToolTests(unittest.TestCase):
     def test_check_passes_after_initial_write(self):
         # Re-run the writer (idempotent) then --check
@@ -173,6 +220,28 @@ class InputSchemaValidationTests(unittest.TestCase):
             data["question_analysis"][ref]["category_labels"] = labels
             errs = validate_report_content_input(data)
             self.assertTrue(any("uniqueItems" in e["validator"] for e in errs))
+
+
+@unittest.skipUnless(MONOREPO_AVAILABLE, _REASON)
+class CrossLayerConsistencyTests(unittest.TestCase):
+    """Guards that the package-level API constants stay in sync with the
+    profile v2 contract files and the registry default version."""
+
+    def setUp(self) -> None:
+        self.registry = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+        self.profile = json.loads(
+            (PROFILE_V2_DIR / "profile.json").read_text(encoding="utf-8")
+        )
+
+    def test_api_constants_match_profile_v2(self):
+        self.assertEqual(self.profile["profile_id"], PROFILE_ID)
+        self.assertEqual(self.profile["profile_version"], PROFILE_VERSION)
+        self.assertEqual(self.profile["content_schema"], CONTENT_SCHEMA)
+        self.assertEqual(self.profile["renderer_id"], RENDERER_ID)
+
+    def test_registry_default_matches_api_version(self):
+        kc = self.registry["profiles"][PROFILE_ID]
+        self.assertEqual(kc["default_version"], PROFILE_VERSION)
 
 
 class EnvelopeContentSchemaTests(unittest.TestCase):
