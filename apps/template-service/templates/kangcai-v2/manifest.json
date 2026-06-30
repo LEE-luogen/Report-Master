@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "template_id": "kangcai-v2",
+  "template_type": "kangcai-patient-questionnaire",
+  "template_file": "template.docx",
+  "renderer": "scripts.kangcai_v2_renderer:KangcaiV2Renderer",
+  "description": "江苏康彩患者问卷报告 v2 模板；薄适配器，全部渲染由 jskc-runtime 完成",
+  "profile_id": "jiangsu-kangcai-patient-questionnaire",
+  "profile_version_range": ">=2.0.0,<3.0.0",
+  "renderer_id": "kangcai-docx-v2",
+  "content_schema": "jiangsu-kangcai-content-v2",
+  "runtime": {
+    "package": "jskc-runtime",
+    "min_version": "2.0.0"
+  },
+  "template_sha256": "7f66a5fda829ecda93fddeab38a212dc156c6ae180f96222193fcb83327f5516",
+  "synced_from": "packages/jskc-runtime/src/jskc_runtime/assets/kangcai-report-template.docx",
+  "payload_template_types": [
+    "江苏康彩患者问卷调研"
+  ],
+  "required_payload_paths": [
+    "meta.product",
+    "meta.region",
+    "meta.survey_period",
+    "meta.sample_size",
+    "meta.brand",
+    "meta.theme",
+    "meta.service_provider",
+    "content.overview",
+    "content.background",
+    "content.objectives",
+    "content.survey_info",
+    "content.dimensions",
+    "content.summary",
+    "content.theme"
+  ],
+  "payload_path_types": {
+    "content.background": "list",
+    "content.objectives": "list",
+    "content.dimensions": "list"
+  },
+  "required_singletons": [],
+  "optional_singletons": [],
+  "field_placeholders": [],
+  "repeat_bookmarks": {},
+  "required_parts": [],
+  "notes": [
+    "All OOXML rendering happens inside jskc_runtime.render_validated().",
+    "Template integrity manifest lives in packages/jskc-runtime/src/jskc_runtime/assets/integrity-manifest.json.",
+    "Run packages/jskc-runtime/tools/sync_jskc_template.py to refresh template.docx and template_sha256."
+  ]
+}

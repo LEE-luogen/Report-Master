@@ -114,6 +114,26 @@ def _kangcai_output_validator(docx_path: Path, payload: dict) -> None:
     validate_kangcai_output(docx_path, payload)
 
 
+# ---------- Kangcai v2: thin adapter over jskc_runtime ----------
+
+def _kangcai_v2_adapter(*, content_v1: dict, template_type: str, template_doc: Path) -> dict:
+    from scripts.kangcai_v2_renderer import kangcai_v2_adapter
+    # The v2 envelope already lives in content_v1 (the registry passes
+    # whatever the wire delivered). The adapter validates and returns
+    # the envelope unchanged.
+    return kangcai_v2_adapter(content_v1=content_v1, template_type=template_type, template_doc=template_doc)
+
+
+def _kangcai_v2_renderer_factory(template_path: Path, payload: dict) -> _RendererImpl:
+    from scripts.kangcai_v2_renderer import kangcai_v2_renderer_factory
+    return kangcai_v2_renderer_factory(template_path, payload)
+
+
+def _kangcai_v2_output_validator(docx_path: Path, payload: dict) -> None:
+    from scripts.kangcai_v2_renderer import kangcai_v2_output_validator
+    kangcai_v2_output_validator(docx_path, payload)
+
+
 # ──────────────────────────── Built-in registry ────────────────────────────
 
 _RENDERERS: dict[str, RendererEntry] = {
@@ -136,6 +156,16 @@ _RENDERERS: dict[str, RendererEntry] = {
         renderer_factory=_kangcai_renderer_factory,
         output_validator=_kangcai_output_validator,
         description="Jiangsu Kangcai template, prototype-cloning renderer.",
+    ),
+    "kangcai-docx-v2": RendererEntry(
+        renderer_id="kangcai-docx-v2",
+        manifest_path=ROOT / "templates" / "kangcai-v2" / "manifest.json",
+        template_docx_path=ROOT / "templates" / "kangcai-v2" / "template.docx",
+        template_id="kangcai-v2",
+        content_adapter=_kangcai_v2_adapter,
+        renderer_factory=_kangcai_v2_renderer_factory,
+        output_validator=_kangcai_v2_output_validator,
+        description="Jiangsu Kangcai v2; thin adapter over jskc_runtime.render_validated.",
     ),
 }
 

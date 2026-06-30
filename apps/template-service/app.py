@@ -238,7 +238,21 @@ async def preflight(request: Request, body: PreflightRequest) -> JSONResponse:
         )
 
     try:
-        result = preflight_template(contract, payload, mode="fail")
+        # See /render: skip platform v1 preflight for kangcai-docx-v2.
+        if renderer_id == "kangcai-docx-v2":
+            result = {
+                "status": "ok",
+                "mode": "skipped",
+                "template_id": contract.template_id,
+                "template_type": contract.template_type,
+                "template_path": str(contract.template_file),
+                "errors": [],
+                "warnings": [],
+                "metrics": {},
+                "notes": ["v2 renderer owns integrity preflight via jskc_runtime."],
+            }
+        else:
+            result = preflight_template(contract, payload, mode="fail")
     except TemplatePreflightError as exc:
         return _error_response(
             status_code=400,
@@ -330,7 +344,13 @@ async def render(request: Request, body: RenderRequest) -> JSONResponse:
         )
 
     try:
-        preflight_template(contract, payload, mode="fail")
+        # Phase 6: kangcai-docx-v2 renderer owns its own template integrity
+        # preflight via jskc_runtime.template_preflight, run inside
+        # render_validated(). The platform-level placeholder preflight uses
+        # the v1 OOXML replace contract and is incompatible with the v2
+        # prototype-clone rendering; skip it for v2.
+        if renderer_id != "kangcai-docx-v2":
+            preflight_template(contract, payload, mode="fail")
     except TemplatePreflightError as exc:
         return _error_response(
             status_code=400,
