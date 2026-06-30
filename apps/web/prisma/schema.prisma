@@ -215,6 +215,8 @@ model ReportJob {
   contentJsonUrl    String?         @map("content_json_url")
   outputDocxUrl     String?         @map("output_docx_url")
   draftMarkdownUrl  String?         @map("draft_markdown_url")
+  draftContentUrl   String?         @map("draft_content_url")
+  draftFormat       String?         @map("draft_format")
   diagnosticsUrl    String?         @map("diagnostics_url")
   errorCode         String?         @map("error_code")
   errorMessage      String?         @map("error_message")

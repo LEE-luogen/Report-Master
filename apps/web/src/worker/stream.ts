@@ -148,7 +148,7 @@ export class DraftSnapshotter {
 }
 
 /**
- * 调用 content-service 的流式 markdown 接口。
+ * 调用 content-service 的流式 markdown 接口（Markdown profiles 专用）。
  *
  * 返回一个 async iterator，按到达顺序产出：
  *   - { type: "delta", text, offset }
@@ -175,6 +175,8 @@ export interface ContentStreamCompleted {
   type: "completed";
   content: string;
   length: number;
+  /** Phase 7-8: format discriminator from the streaming event. */
+  format?: "markdown" | "json" | string;
 }
 export type ContentStreamEvent = ContentStreamDelta | ContentStreamCompleted;
 
@@ -275,4 +277,127 @@ export async function saveDraftMarkdown(
     Buffer.from(content, "utf-8"),
   );
   return artifact.url;
+}
+
+/**
+ * Phase 7-8: format-aware draft snapshot writer.
+ *
+ * When the streaming event carries ``format === "json"`` the content is
+ * written as a ``.json`` artifact; otherwise the legacy ``.md`` extension
+ * is used.
+ */
+export async function saveDraftContent(
+  jobId: string,
+  content: string,
+  format: "markdown" | "json" | string,
+): Promise<string> {
+  const ext = format === "json" ? "json" : "md";
+  const mime = format === "json" ? "application/json" : "text/markdown; charset=utf-8";
+  const artifact = await saveArtifact(
+    jobId,
+    "content",
+    `report_content.draft.${ext}`,
+    Buffer.from(content, "utf-8"),
+  );
+  return artifact.url;
+}
+
+/**
+ * Phase 7-8: generic draft streamer.
+ *
+ * Calls ``/generate-draft-stream`` instead of the old
+ * ``/generate-markdown-stream``. Returns a ``ContentStreamEvent`` whose
+ * ``completed`` branch carries the ``format`` discriminator from the
+ * server so the caller can persist ``.md`` or ``.json`` without
+ * hard-coding any profile ID.
+ */
+export async function* streamDraft(
+  contentServiceUrl: string,
+  payload: {
+    questionnaire: unknown;
+    profile_id: string;
+    profile_version?: string | null;
+    product?: string;
+    region?: string;
+    survey_period?: string;
+    sample_size?: number;
+    service_unit?: string;
+    theme?: string;
+  },
+  options: { internalToken?: string } = {},
+): AsyncGenerator<ContentStreamEvent, void, unknown> {
+  const res = await fetch(`${contentServiceUrl}/generate-draft-stream`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${options.internalToken || ""}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok || !res.body) {
+    let body: unknown = null;
+    try {
+      body = await res.json();
+    } catch {
+      // ignore
+    }
+    const err =
+      body && typeof body === "object" && "error" in body
+        ? ((body as { error?: { code?: string; message?: string } }).error ?? {})
+        : {};
+    throw new ContentStreamError(
+      err.code || "DRAFT_GENERATION_FAILED",
+      err.message || `内容服务流式接口返回 ${res.status}`,
+    );
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let bufferedLine = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    bufferedLine += decoder.decode(value, { stream: true });
+    let newlineIdx;
+    while ((newlineIdx = bufferedLine.indexOf("\n")) >= 0) {
+      const line = bufferedLine.slice(0, newlineIdx).trim();
+      bufferedLine = bufferedLine.slice(newlineIdx + 1);
+      if (!line) continue;
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      const type = parsed.type;
+      const format = typeof parsed.format === "string" ? parsed.format : "markdown";
+      if (type === "content.delta") {
+        const text = typeof parsed.text === "string" ? parsed.text : "";
+        const offset = typeof parsed.offset === "number" ? parsed.offset : 0;
+        yield { type: "delta", text, offset };
+      } else if (type === "content.completed") {
+        // JSON completed: content is the parsed JSON object.
+        // Markdown completed: content is a string.
+        const rawContent = parsed.content;
+        const content =
+          typeof rawContent === "string"
+            ? rawContent
+            : typeof rawContent === "object" && rawContent !== null
+              ? JSON.stringify(rawContent, null, 2)
+              : "";
+        const length =
+          typeof parsed.length === "number" ? parsed.length : content.length;
+        yield { type: "completed", content, length, format };
+      } else if (type === "error") {
+        throw new ContentStreamError(
+          typeof parsed.code === "string"
+            ? parsed.code
+            : "DRAFT_GENERATION_FAILED",
+          typeof parsed.message === "string"
+            ? parsed.message
+            : "上游流式接口报错",
+        );
+      }
+    }
+  }
 }
