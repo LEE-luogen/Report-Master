@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://baoda-shi.example.com/schemas/jiangsu-kangcai/report-content-input.schema.json",
+  "title": "江苏康彩 AI 草稿输入 Schema v2",
+  "description": "约束 AI 生成的 report_content.json 解释性字段。AI 不得提供维度、题号、题干、选项、人数或百分比；这些只来自主题库与问卷。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["meta", "overview", "background", "objectives", "question_analysis", "summary"],
+  "properties": {
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "theme",
+        "product",
+        "region",
+        "survey_period",
+        "valid_count",
+        "service_provider"
+      ],
+      "properties": {
+        "theme": { "type": "string", "minLength": 1 },
+        "product": { "type": "string", "minLength": 1 },
+        "brand": { "type": "string" },
+        "region": { "type": "string", "minLength": 1 },
+        "survey_period": { "type": "string", "minLength": 1 },
+        "valid_count": { "type": "integer", "minimum": 1 },
+        "service_provider": { "type": "string", "minLength": 1 }
+      }
+    },
+    "overview": {
+      "type": "string",
+      "minLength": 120,
+      "maxLength": 220
+    },
+    "background": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "string",
+        "minLength": 120,
+        "maxLength": 240
+      }
+    },
+    "objectives": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 5,
+      "items": {
+        "type": "string",
+        "minLength": 30,
+        "maxLength": 100
+      }
+    },
+    "question_analysis": {
+      "type": "object",
+      "minProperties": 10,
+      "maxProperties": 14,
+      "patternProperties": {
+        "^q\\d{2}$": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["intro", "category_labels", "insights"],
+          "properties": {
+            "intro": {
+              "type": "string",
+              "minLength": 50,
+              "maxLength": 120
+            },
+            "category_labels": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 10,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 12
+              }
+            },
+            "insights": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 4,
+              "items": {
+                "type": "string",
+                "minLength": 60,
+                "maxLength": 160
+              }
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["overall", "strengths", "gaps", "recommendations", "outlook"],
+      "properties": {
+        "overall": {
+          "type": "string",
+          "minLength": 100,
+          "maxLength": 220
+        },
+        "strengths": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title", "body"],
+            "properties": {
+              "title": { "type": "string", "minLength": 1 },
+              "body": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "gaps": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title", "body"],
+            "properties": {
+              "title": { "type": "string", "minLength": 1 },
+              "body": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "recommendations": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title", "actions"],
+            "properties": {
+              "title": { "type": "string", "minLength": 1 },
+              "actions": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 3,
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        },
+        "outlook": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title", "body"],
+            "properties": {
+              "title": { "type": "string", "minLength": 1 },
+              "body": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    }
+  }
+}

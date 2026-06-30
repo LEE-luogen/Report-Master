@@ -1,0 +1,48 @@
+{
+  "profile_id": "jiangsu-kangcai-patient-questionnaire",
+  "profile_version": "2.0.0",
+  "display_name": "江苏康彩患者问卷报告 v2",
+  "content_schema": "jiangsu-kangcai-content-v2",
+  "renderer_id": "kangcai-docx-v2",
+  "draft_format": "json",
+  "draft_schema": "report-content-input.schema.json",
+  "envelope_schema": "content.schema.json",
+  "status": "published",
+  "supersedes": "1.0.0",
+  "runtime": {
+    "package": "jskc-runtime",
+    "min_version": "2.0.0"
+  },
+  "required_inputs": [
+    {
+      "name": "product_id",
+      "description": "报告品种",
+      "required": true,
+      "data_type": "string"
+    },
+    {
+      "name": "theme_id",
+      "description": "报告主题",
+      "required": true,
+      "data_type": "string"
+    },
+    {
+      "name": "region",
+      "description": "调研地区",
+      "required": true,
+      "data_type": "string"
+    },
+    {
+      "name": "survey_period",
+      "description": "调研时间",
+      "required": true,
+      "data_type": "string"
+    },
+    {
+      "name": "data_source_id",
+      "description": "问卷数据源",
+      "required": true,
+      "data_type": "string"
+    }
+  ]
+}

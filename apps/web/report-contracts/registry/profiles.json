@@ -3,12 +3,16 @@
     "fix-jlk-patient-questionnaire": {
       "versions": {
         "1.0.0": "profiles/fix-jlk-patient-questionnaire/v1"
-      }
+      },
+      "default_version": "1.0.0"
     },
     "jiangsu-kangcai-patient-questionnaire": {
       "versions": {
-        "1.0.0": "profiles/jiangsu-kangcai-patient-questionnaire/v1"
-      }
+        "1.0.0": "profiles/jiangsu-kangcai-patient-questionnaire/v1",
+        "2.0.0": "profiles/jiangsu-kangcai-patient-questionnaire/v2"
+      },
+      "default_version": "1.0.0",
+      "comment": "Phase 3: v2 registered but v1 remains default. Phase 9/10 will flip default to 2.0.0 once full E2E passes."
     }
   }
 }
