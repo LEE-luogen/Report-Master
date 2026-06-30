@@ -9,9 +9,7 @@ import {
   DraftSnapshotter,
   LiveStreamEmitter,
   saveDraftContent,
-  saveDraftMarkdown,
   streamDraft,
-  streamReportContentMarkdown,
 } from "./stream";
 
 // ── Env ──────────────────────────────────────────────────────────────────────
@@ -130,23 +128,31 @@ interface ContentGenerateResult {
   [key: string]: unknown;
 }
 
-interface MarkdownGenerateResult {
-  report_content_md: string;
+interface DraftGenerateResult {
+  format: "markdown" | "json" | string;
+  content: unknown;
+  profile_id?: string;
+  profile_version?: string;
   timings?: Record<string, number>;
 }
 
-async function generateReportContentMarkdown(payload: {
+/**
+ * 非流式通用草稿生成：调用 /generate-draft。
+ * 服务端按 profile 决定 format（markdown | json），Worker 不感知具体业务。
+ */
+async function callContentServiceGenerateDraft(payload: {
   questionnaire: unknown;
-  product: string;
-  region: string;
-  survey_period: string;
+  profile_id: string;
+  profile_version?: string | null;
+  product?: string;
+  region?: string;
+  survey_period?: string;
   sample_size?: number;
   service_unit?: string;
   theme?: string;
   key_issue_question_refs?: string[];
-  profile_id?: string | null;
-}): Promise<MarkdownGenerateResult> {
-  const res = await fetch(`${CONTENT_SERVICE_URL}/generate-markdown`, {
+}): Promise<DraftGenerateResult> {
+  const res = await fetch(`${CONTENT_SERVICE_URL}/generate-draft`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -155,14 +161,14 @@ async function generateReportContentMarkdown(payload: {
     body: JSON.stringify(payload),
   });
   const data = (await res.json()) as {
-    data?: MarkdownGenerateResult;
+    data?: DraftGenerateResult;
     error?: { code: string; message: string; details?: unknown[] };
   };
   if (!res.ok || !data.data) {
     const err = data.error;
     throw new ContentServiceError(
-      err?.code || "MARKDOWN_GENERATION_FAILED",
-      err?.message || "AI markdown 生成失败",
+      err?.code || "DRAFT_GENERATION_FAILED",
+      err?.message || "草稿生成失败",
       err?.details,
     );
   }
@@ -249,8 +255,10 @@ interface RepairAudit {
 
 async function callContentServiceGenerate(payload: {
   questionnaire: unknown;
-  report_content_md: string;
+  report_content_md?: string;
+  draft?: { format: string; content: unknown };
   profile_id?: string | null;
+  profile_version?: string | null;
   product?: string;
   region?: string;
   survey_period?: string;
@@ -384,6 +392,7 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
   // These fields exist on ReportJob (added in migration 20260630090000);
   // the cast is needed when the TS language server cache lags behind prisma generate.
   const profileId = (reportJob as Record<string, unknown>).profileId as string | null;
+  const profileVersion = (reportJob as Record<string, unknown>).profileVersion as string | null;
   const rendererId = (reportJob as Record<string, unknown>).rendererId as string | null;
 
   // SSE 实时事件通道：必须在 parsing 开始前创建，使「等待执行」到
@@ -518,18 +527,51 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
   }
 
   // ── Step 2: Generate content (two-step: AI draft → structured content) ──
+  //
+  // 通用流程（不感知具体业务 Profile/Renderer）：
+  //   1. profile_id 来自任务配置（template version capability 回填）。
+  //   2. 调用通用 /generate-draft(-stream)，服务端按 profile 决定 draft format
+  //      （markdown | json）并在事件里回传 format discriminator。
+  //   3. Worker 按 format 落盘草稿（.md / .json），并记录 draftFormat。
+  //   4. 调用 /generate：json 草稿传 discriminated draft body；markdown 草稿
+  //      传 report_content_md。两条路径都由 format 决定，不再判断 renderer_id。
 
   let structuredContent: unknown;
   let qualityFromService: { status: string; warnings?: unknown[] } | undefined;
   const streamingEnabled =
     (process.env.REPORT_WORKBENCH_STREAMING_ENABLED ?? "true").toLowerCase() !==
     "false";
-  // Phase 7-8: detect v2 renderer to route through the generic draft stream.
-  const isV2Renderer = rendererId === "kangcai-docx-v2";
+
+  // Profile 必须由任务配置提供。缺失时显式失败，绝不回退到任何硬编码
+  // 业务 Profile —— 这正是 SSOT 重构要消除的康彩特例。
+  if (!profileId) {
+    const message = `任务 ${reportJobId} 未配置 profileId，无法路由内容生成。请确认模板版本已回填 capability 字段。`;
+    await updateJobStatus(reportJobId, "generating_content");
+    await addEvent(reportJobId, "generate_content", "error", message, {
+      error_code: "PROFILE_NOT_CONFIGURED",
+      step_id: "generate_draft",
+      step_status: "failed",
+      display_message: "报告内容生成失败",
+    });
+    await updateJobStatus(reportJobId, "content_failed", {
+      failedAt: new Date(),
+      errorCode: "PROFILE_NOT_CONFIGURED",
+      errorMessage: message,
+      timings,
+    });
+    await liveEmitter.emit("step.updated", {
+      stepId: "generate_draft",
+      status: "failed",
+      message: "报告内容生成失败",
+      at: new Date().toISOString(),
+    });
+    await liveEmitter.emit("job.terminal", { status: "content_failed" });
+    throw new ContentServiceError("PROFILE_NOT_CONFIGURED", message);
+  }
+
   try {
     await updateJobStatus(reportJobId, "generating_content");
-    // Phase 7-8: use generate_draft phase for v2, keep generate_markdown for v1.
-    const draftPhase = isV2Renderer ? "generate_draft" : "generate_markdown";
+    const draftPhase = "generate_draft";
     await addEvent(
       reportJobId,
       "generate_content",
@@ -550,189 +592,127 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
 
     const genStart = Date.now();
 
-    // Step 2a: Generate draft via AI (streaming).
-    // v2: streamDraft → /generate-draft-stream (format discriminator).
-    // v1: streamReportContentMarkdown → /generate-markdown-stream (markdown only).
+    // Step 2a: 生成草稿（通用草稿接口；format 由服务端 profile 决定）。
     let draftFormat: "markdown" | "json" | string = "markdown";
-    let reportContentMd = "";
+    let draftText = "";
     let jsonDraftObj: unknown = null;
 
-    snapshotter = new DraftSnapshotter({
+    // 草稿快照器按 format 落盘；persist 回调读取闭包中的 draftFormat。
+    const draftSnap = new DraftSnapshotter({
       jobId: reportJobId,
       flushIntervalMs: 1000,
       flushThresholdBytes: 8 * 1024,
-      persist: saveDraftMarkdown,
+      persist: (jid, content) => saveDraftContent(jid, content, draftFormat),
     });
+    snapshotter = draftSnap;
 
-    if (isV2Renderer) {
-      // Phase 7-8: use the generic /generate-draft-stream. The stream
-      // events carry ``format`` so we can persist the right artifact.
-      const draftSnapV2 = new DraftSnapshotter({
-        jobId: reportJobId,
-        flushIntervalMs: 1000,
-        flushThresholdBytes: 8 * 1024,
-        persist: (jid, content) => saveDraftContent(jid, content, draftFormat),
-      });
-      snapshotter = draftSnapV2;
+    const draftPayload = {
+      questionnaire: questionnaireJson,
+      profile_id: profileId,
+      profile_version: profileVersion ?? undefined,
+      product: reportJob.product.name,
+      region: reportJob.region,
+      survey_period: reportJob.surveyPeriod,
+      sample_size: reportJob.validCount ?? undefined,
+      service_unit: reportJob.serviceUnit ?? undefined,
+      theme: reportJob.theme.name,
+      key_issue_question_refs: reportJob.keyIssueQuestionRefs,
+    };
 
-      if (streamingEnabled) {
-        try {
-          const stream = streamDraft(
-            CONTENT_SERVICE_URL,
-            {
-              questionnaire: questionnaireJson,
-              profile_id: profileId ?? "jiangsu-kangcai-patient-questionnaire",
-              product: reportJob.product.name,
-              region: reportJob.region,
-              survey_period: reportJob.surveyPeriod,
-              sample_size: reportJob.validCount ?? undefined,
-              service_unit: reportJob.serviceUnit ?? undefined,
-              theme: reportJob.theme.name,
-            },
-            { internalToken: process.env.INTERNAL_TOKEN ?? "" },
-          );
-          for await (const event of stream) {
-            if (event.type === "delta") {
-              await draftSnapV2.append(event.text);
-              await liveEmitter.emit("content.delta", {
-                offset: event.offset,
-                text: event.text,
-                format: draftFormat,
-              });
-              if (draftSnapV2.url) {
-                await prisma.reportJob.update({
-                  where: { id: reportJobId },
-                  data: { draftContentUrl: draftSnapV2.url, draftFormat } as Record<string, unknown>,
-                });
-              }
-            } else if (event.type === "completed") {
-              draftFormat = event.format ?? "markdown";
-              reportContentMd = event.content;
-              await draftSnapV2.replaceFinal(event.content);
-              if (draftSnapV2.url) {
-                await prisma.reportJob.update({
-                  where: { id: reportJobId },
-                  data: { draftContentUrl: draftSnapV2.url, draftFormat } as Record<string, unknown>,
-                });
-              }
-            }
-          }
-        } catch (streamErr) {
-          if (streamErr instanceof ContentStreamError) {
-            throw new ContentServiceError(streamErr.code, streamErr.message);
-          }
-          throw streamErr;
-        }
-      } else {
-        throw new ContentServiceError(
-          "DRAFT_GENERATION_FAILED",
-          "Non-streaming v2 draft generation is not implemented; set REPORT_WORKBENCH_STREAMING_ENABLED=true",
-        );
-      }
-
-      // For v2 JSON drafts, parse the content for /generate.
-      if (draftFormat === "json") {
-        try {
-          jsonDraftObj = JSON.parse(reportContentMd);
-        } catch {
-          // Keep the raw string; /generate will re-parse it.
-        }
-      }
-    } else {
-      // ── Legacy v1 Markdown path (unchanged behaviour) ──
-      if (streamingEnabled) {
-        try {
-          const stream = streamReportContentMarkdown(
-            CONTENT_SERVICE_URL,
-            {
-              questionnaire: questionnaireJson,
-              product: reportJob.product.name,
-              region: reportJob.region,
-              survey_period: reportJob.surveyPeriod,
-              sample_size: reportJob.validCount ?? undefined,
-              service_unit: reportJob.serviceUnit ?? undefined,
-              theme: reportJob.theme.name,
-              key_issue_question_refs: reportJob.keyIssueQuestionRefs,
-              profile_id: profileId,
-            },
-            { internalToken: process.env.INTERNAL_TOKEN ?? "" },
-          );
-          for await (const event of stream) {
-            if (event.type === "delta") {
-              await snapshotter.append(event.text);
-              await liveEmitter.emit("content.delta", {
-                offset: event.offset,
-                text: event.text,
-              });
-              if (snapshotter.url) {
-                await prisma.reportJob.update({
-                  where: { id: reportJobId },
-                  data: { draftMarkdownUrl: snapshotter.url },
-                });
-              }
-            } else if (event.type === "completed") {
-              reportContentMd = event.content;
-              await snapshotter.replaceFinal(event.content);
-              if (snapshotter.url) {
-                await prisma.reportJob.update({
-                  where: { id: reportJobId },
-                  data: { draftMarkdownUrl: snapshotter.url },
-                });
-              }
-            }
-          }
-        } catch (streamErr) {
-          if (streamErr instanceof ContentStreamError) {
-            throw new ContentServiceError(streamErr.code, streamErr.message);
-          }
-          throw streamErr;
-        }
-      } else {
-        const mdResult = await generateReportContentMarkdown({
-          questionnaire: questionnaireJson,
-          product: reportJob.product.name,
-          region: reportJob.region,
-          survey_period: reportJob.surveyPeriod,
-          sample_size: reportJob.validCount ?? undefined,
-          service_unit: reportJob.serviceUnit ?? undefined,
-          theme: reportJob.theme.name,
-          key_issue_question_refs: reportJob.keyIssueQuestionRefs,
-          profile_id: profileId,
+    async function persistDraftUrl(): Promise<void> {
+      if (draftSnap.url) {
+        await prisma.reportJob.update({
+          where: { id: reportJobId },
+          data: {
+            draftContentUrl: draftSnap.url,
+            draftFormat,
+            // 兼容旧预览/SSE：markdown 草稿同时写入 legacy 字段。
+            ...(draftFormat === "markdown"
+              ? { draftMarkdownUrl: draftSnap.url }
+              : {}),
+          } as Record<string, unknown>,
         });
-        reportContentMd = mdResult.report_content_md;
-        await snapshotter.replaceFinal(reportContentMd);
-        if (snapshotter.url) {
-          await prisma.reportJob.update({
-            where: { id: reportJobId },
-            data: { draftMarkdownUrl: snapshotter.url },
-          });
-        }
-        timings.generate_markdown = mdResult.timings?.generate_markdown_total ?? 0;
       }
     }
 
-    timings.generate_markdown =
-      timings.generate_markdown ?? (Date.now() - genStart) / 1000;
+    if (streamingEnabled) {
+      try {
+        const stream = streamDraft(CONTENT_SERVICE_URL, draftPayload, {
+          internalToken: process.env.INTERNAL_TOKEN ?? "",
+        });
+        for await (const event of stream) {
+          if (event.type === "delta") {
+            await draftSnap.append(event.text);
+            await liveEmitter.emit("content.delta", {
+              offset: event.offset,
+              text: event.text,
+              format: draftFormat,
+            });
+            await persistDraftUrl();
+          } else if (event.type === "completed") {
+            draftFormat = event.format ?? "markdown";
+            draftText = event.content;
+            await draftSnap.replaceFinal(event.content);
+            await persistDraftUrl();
+          }
+        }
+      } catch (streamErr) {
+        if (streamErr instanceof ContentStreamError) {
+          throw new ContentServiceError(streamErr.code, streamErr.message);
+        }
+        throw streamErr;
+      }
+    } else {
+      // 非流式通用路径：调用 /generate-draft，按返回的 format 落盘。
+      const draftResult = await callContentServiceGenerateDraft(draftPayload);
+      draftFormat = draftResult.format ?? "markdown";
+      draftText =
+        typeof draftResult.content === "string"
+          ? draftResult.content
+          : JSON.stringify(draftResult.content);
+      if (draftFormat === "json" && typeof draftResult.content !== "string") {
+        jsonDraftObj = draftResult.content;
+      }
+      await draftSnap.replaceFinal(draftText);
+      await persistDraftUrl();
+    }
 
-    if (!reportContentMd && !jsonDraftObj) {
+    // JSON 草稿：解析出对象供 /generate 使用（保留原始字符串作为回退）。
+    if (draftFormat === "json" && jsonDraftObj === null) {
+      try {
+        jsonDraftObj = JSON.parse(draftText);
+      } catch {
+        // 保留原始字符串；/generate 会再次解析。
+      }
+    }
+
+    timings.generate_draft = (Date.now() - genStart) / 1000;
+
+    if (!draftText && !jsonDraftObj) {
       throw new ContentServiceError(
         "DRAFT_GENERATION_FAILED",
         "AI draft generation did not produce content",
       );
     }
 
-    // Save draft artifact.
+    // 保存草稿 artifact（扩展名跟随 format）。
     const draftExt = draftFormat === "json" ? "json" : "md";
-    const draftArtifactContent = draftFormat === "json"
-      ? JSON.stringify(jsonDraftObj ?? reportContentMd, null, 2)
-      : reportContentMd;
+    const draftArtifactContent =
+      draftFormat === "json"
+        ? JSON.stringify(jsonDraftObj ?? draftText, null, 2)
+        : draftText;
     const draftBuffer = Buffer.from(draftArtifactContent, "utf-8");
-    const draftArtifact = await saveArtifact(reportJobId, "content", `report_content.draft.${draftExt}`, draftBuffer);
+    await saveArtifact(
+      reportJobId,
+      "content",
+      `report_content.draft.${draftExt}`,
+      draftBuffer,
+    );
     await addEvent(
       reportJobId,
       draftPhase,
       "info",
-      `AI draft generated (${draftFormat}), ${reportContentMd.length || draftArtifactContent.length} chars`,
+      `AI draft generated (${draftFormat}), ${draftText.length || draftArtifactContent.length} chars`,
       {
         step_id: draftPhase,
         step_status: "completed",
@@ -747,12 +727,12 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
       at: new Date().toISOString(),
     });
 
-    // Step 2b: build structured content (v2 uses discriminated draft body).
+    // Step 2b: 构建结构化内容 / envelope（按 format 选择 /generate 入参）。
     await addEvent(
       reportJobId,
       "generate_structured",
       "info",
-      isV2Renderer ? "调用 /generate 构建 envelope" : "调用 /generate 构建 structured_content",
+      "调用 /generate 构建结构化报告内容",
       {
         step_id: "generate_structured",
         step_status: "started",
@@ -766,63 +746,29 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
       at: new Date().toISOString(),
     });
 
-    let generatePayload: Record<string, unknown>;
-    if (isV2Renderer && draftFormat === "json") {
-      // Phase 7-8: pass the discriminated draft body to /generate.
-      generatePayload = {
-        questionnaire: questionnaireJson,
-        profile_id: profileId,
-        draft: {
-          format: "json",
-          content: jsonDraftObj ?? reportContentMd,
-        },
-        product: reportJob.product.name,
-        region: reportJob.region,
-        survey_period: reportJob.surveyPeriod,
-        sample_size: reportJob.validCount ?? undefined,
-        service_unit: reportJob.serviceUnit ?? undefined,
-        theme: reportJob.theme.name,
-      };
-    } else {
-      // Legacy v1: pass report_content_md.
-      generatePayload = {
-        questionnaire: questionnaireJson,
-        report_content_md: reportContentMd,
-        profile_id: profileId,
-        product: reportJob.product.name,
-        region: reportJob.region,
-        survey_period: reportJob.surveyPeriod,
-        sample_size: reportJob.validCount ?? undefined,
-        service_unit: reportJob.serviceUnit ?? undefined,
-        theme: reportJob.theme.name,
-      };
-    }
+    const baseGeneratePayload = {
+      questionnaire: questionnaireJson,
+      profile_id: profileId,
+      profile_version: profileVersion ?? undefined,
+      product: reportJob.product.name,
+      region: reportJob.region,
+      survey_period: reportJob.surveyPeriod,
+      sample_size: reportJob.validCount ?? undefined,
+      service_unit: reportJob.serviceUnit ?? undefined,
+      theme: reportJob.theme.name,
+    };
 
     let result: Awaited<ReturnType<typeof callContentServiceGenerate>>;
-    if (isV2Renderer && draftFormat === "json") {
-      // Phase 7-8: call /generate with discriminated draft body directly.
-      const res = await fetch(`${CONTENT_SERVICE_URL}/generate`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${process.env.INTERNAL_TOKEN ?? ""}`,
-        },
-        body: JSON.stringify(generatePayload),
+    if (draftFormat === "json") {
+      result = await callContentServiceGenerate({
+        ...baseGeneratePayload,
+        draft: { format: "json", content: jsonDraftObj ?? draftText },
       });
-      if (!res.ok) {
-        let body: { error?: { code?: string; message?: string; details?: unknown[] } } | null = null;
-        try { body = await res.json(); } catch { /* ignore */ }
-        throw new ContentServiceError(
-          body?.error?.code || "CONTENT_GENERATION_FAILED",
-          body?.error?.message || `content-service /generate returned ${res.status}`,
-        );
-      }
-      const body = await res.json();
-      result = { content: body.data, quality: body.data?.quality };
     } else {
-      result = await callContentServiceGenerate(
-        generatePayload as Parameters<typeof callContentServiceGenerate>[0],
-      );
+      result = await callContentServiceGenerate({
+        ...baseGeneratePayload,
+        report_content_md: draftText,
+      });
     }
 
     structuredContent = result.content;
@@ -851,14 +797,14 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
     if (hasProgrammaticWarning) {
       throw new ContentServiceError(
         "PROGRAMMATIC_MODE_DETECTED",
-        "检测到 PROGRAMMATIC_MODE 警告，AI markdown 生成流程不应出现此模式",
+        "检测到 PROGRAMMATIC_MODE 警告，AI 草稿生成流程不应出现此模式",
       );
     }
 
     // Check quality status and log warnings
     const qualityStatus = quality?.status;
     const qualityWarnings = quality?.warnings as Array<{ code: string; message: string; severity: string }> | undefined;
-    
+
     if (qualityStatus === "review_required" && qualityWarnings && qualityWarnings.length > 0) {
       // Log each warning as a separate warning event with full locator fields
       for (const warning of qualityWarnings) {
@@ -881,7 +827,7 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
           },
         );
       }
-      
+
       await addEvent(
         reportJobId,
         "generate_content",
@@ -928,7 +874,7 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
       errors_structured,
       checks,
       repair,
-      step_id: "generate_markdown",
+      step_id: "generate_draft",
       step_status: "failed",
       display_message: "报告内容生成失败",
     });
@@ -944,7 +890,7 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
       if (snapshotter?.url) {
         await prisma.reportJob.update({
           where: { id: reportJobId },
-          data: { draftMarkdownUrl: snapshotter.url },
+          data: { draftContentUrl: snapshotter.url } as Record<string, unknown>,
         });
       }
     } catch {
@@ -953,7 +899,7 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
     // 数据库事件已记录 step_status=failed，这里再通过 SSE 推一次 step.updated
     // 让前端立刻刷新时间轴；emitter 由外层 finally 统一关闭，本处不再 close。
     await liveEmitter.emit("step.updated", {
-      stepId: "generate_markdown",
+      stepId: "generate_draft",
       status: "failed",
       message: "报告内容生成失败",
       at: new Date().toISOString(),

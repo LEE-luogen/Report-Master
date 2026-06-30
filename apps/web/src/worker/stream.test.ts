@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { DraftSnapshotter, streamReportContentMarkdown } from "./stream";
+import { DraftSnapshotter, streamReportContentMarkdown, streamDraft } from "./stream";
 
 describe("DraftSnapshotter", () => {
   it("flushes after exceeding the byte threshold", async () => {
@@ -126,6 +126,82 @@ describe("streamReportContentMarkdown NDJSON parser", () => {
           // consume
         }
       }, /boom/);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+});
+
+describe("streamDraft generic NDJSON parser (format discriminator)", () => {
+  function buildResponse(lines: string[]): Response {
+    const body = lines.join("");
+    const stream = new ReadableStream({
+      start(controller) {
+        const enc = new TextEncoder();
+        controller.enqueue(enc.encode(body));
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "content-type": "application/x-ndjson" },
+    });
+  }
+
+  it("carries format=markdown for markdown profiles", async () => {
+    const lines = [
+      JSON.stringify({ type: "content.delta", format: "markdown", offset: 0, text: "## 前言\n" }) + "\n",
+      JSON.stringify({ type: "content.completed", format: "markdown", content: "FINAL", length: 5 }) + "\n",
+    ];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async () => buildResponse(lines);
+    try {
+      const events = [];
+      for await (const ev of streamDraft("http://x", {
+        questionnaire: {},
+        profile_id: "any-markdown-profile",
+        product: "x",
+        region: "x",
+        survey_period: "x",
+      })) {
+        events.push(ev);
+      }
+      const completed = events.find((e) => e.type === "completed");
+      assert.ok(completed);
+      if (completed?.type === "completed") {
+        assert.equal(completed.format, "markdown");
+        assert.equal(completed.content, "FINAL");
+      }
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("carries format=json and serialises object content", async () => {
+    const obj = { meta: { theme: "t" }, overview: "ok" };
+    const lines = [
+      JSON.stringify({ type: "content.completed", format: "json", content: obj, length: 0 }) + "\n",
+    ];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async () => buildResponse(lines);
+    try {
+      const events = [];
+      for await (const ev of streamDraft("http://x", {
+        questionnaire: {},
+        profile_id: "any-json-profile",
+        product: "x",
+        region: "x",
+        survey_period: "x",
+      })) {
+        events.push(ev);
+      }
+      const completed = events.find((e) => e.type === "completed");
+      assert.ok(completed);
+      if (completed?.type === "completed") {
+        assert.equal(completed.format, "json");
+        // object is JSON-stringified by the parser so the worker can persist .json
+        assert.deepEqual(JSON.parse(completed.content), obj);
+      }
     } finally {
       globalThis.fetch = realFetch;
     }

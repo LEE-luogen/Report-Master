@@ -323,6 +323,7 @@ export async function* streamDraft(
     sample_size?: number;
     service_unit?: string;
     theme?: string;
+    key_issue_question_refs?: string[];
   },
   options: { internalToken?: string } = {},
 ): AsyncGenerator<ContentStreamEvent, void, unknown> {
