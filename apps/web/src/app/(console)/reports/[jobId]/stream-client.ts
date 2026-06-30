@@ -19,8 +19,12 @@ import type { ReportWorkspace } from "@/server/report-workspace/types";
 export interface StreamClientCallbacks {
   /** 收到任何阶段更新时触发。 */
   onWorkspaceUpdate: (workspace: ReportWorkspace) => void;
-  /** 增量内容到达时触发；text 是从 offset 开始的内容片段。 */
-  onDraftDelta: (offset: number, text: string) => void;
+  /**
+   * 增量内容到达时触发；text 是从 offset 开始的内容片段。
+   * format 指示草稿类型：markdown 草稿可在客户端按 markdown 渐进渲染；
+   * json 草稿不在客户端拼接渲染，改由 onWorkspaceUpdate（refetch）刷新。
+   */
+  onDraftDelta: (offset: number, text: string, format: "markdown" | "json") => void;
   /** 终态时触发，组件应当重取最终工作台。 */
   onTerminal: () => void;
 }
@@ -29,12 +33,14 @@ interface StreamEventSnapshot {
   type: "snapshot";
   status: string;
   draft: string;
+  format?: "markdown" | "json";
   offset: number;
 }
 interface StreamEventDelta {
   type: "content.delta";
   offset: number;
   text: string;
+  format?: "markdown" | "json";
 }
 interface StreamEventStep {
   type: "step.updated";
@@ -112,7 +118,12 @@ export function startStreamClient(
     }
     if (parsed.type === "snapshot") {
       receivedOffset = parsed.offset;
-      callbacks.onDraftDelta(0, parsed.draft);
+      const fmt = parsed.format === "json" ? "json" : "markdown";
+      // markdown 草稿：客户端直接用快照渲染；
+      // json 草稿：不在客户端拼接，交给随后的 refetch 由服务端重建预览。
+      if (fmt === "markdown") {
+        callbacks.onDraftDelta(0, parsed.draft, "markdown");
+      }
       // SSR 时拿到的 workspace 是 Worker 启动前的快照。SSE 第一帧 snapshot
       // 到达说明后端流通道已经就绪，立即重取一次 workspace，把 SSR 与
       // Worker 启动之间的 step.updated 缺口补上（避免「等待执行 → 解析」
@@ -121,11 +132,20 @@ export function startStreamClient(
         if (ws && !closed) callbacks.onWorkspaceUpdate(ws);
       });
     } else if (parsed.type === "content.delta") {
+      const fmt = parsed.format === "json" ? "json" : "markdown";
+      if (fmt === "json") {
+        // JSON 草稿增量不可直接拼接成可读文本；由服务端从持久化的
+        // JSON artifact 重建预览，这里触发一次轻量 refetch。
+        void refetchWorkspace().then((ws) => {
+          if (ws && !closed) callbacks.onWorkspaceUpdate(ws);
+        });
+        return;
+      }
       if (parsed.offset < receivedOffset) {
         // 已收到过，跳过；不抛错
         return;
       }
-      callbacks.onDraftDelta(parsed.offset, parsed.text);
+      callbacks.onDraftDelta(parsed.offset, parsed.text, "markdown");
       receivedOffset = parsed.offset + parsed.text.length;
     } else if (parsed.type === "step.updated") {
       // 让组件按需重取（轻量）

@@ -194,6 +194,7 @@ export function buildFinalPreview(content: unknown): WorkbenchPreview {
     mode: "final",
     blocks,
     draftMarkdown: null,
+    draftFormat: null,
     outline,
     notice: "内容预览，最终排版以 Word 文件为准",
   };
@@ -204,6 +205,23 @@ export function emptyPreview(notice: string): WorkbenchPreview {
     mode: "empty",
     blocks: [],
     draftMarkdown: null,
+    draftFormat: null,
+    outline: [],
+    notice,
+  };
+}
+
+/**
+ * 可诊断的降级预览：JSON 解析失败或结构不符合预期时返回，
+ * 绝不静默显示空报告。mode=degraded 让前端能区分「尚未开始」与
+ * 「读到了内容但无法解析」。
+ */
+export function degradedPreview(notice: string): WorkbenchPreview {
+  return {
+    mode: "degraded",
+    blocks: [],
+    draftMarkdown: null,
+    draftFormat: null,
     outline: [],
     notice,
   };
@@ -228,6 +246,7 @@ export function buildDraftPreview(
       mode,
       blocks,
       draftMarkdown: markdown,
+      draftFormat: "markdown",
       outline,
       notice:
         mode === "partial"
@@ -281,6 +300,7 @@ export function buildDraftPreview(
     mode,
     blocks,
     draftMarkdown: markdown,
+    draftFormat: "markdown",
     outline,
     notice:
       mode === "partial"

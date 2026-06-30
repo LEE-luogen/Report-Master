@@ -26,6 +26,8 @@ export async function GET(
       id: true,
       status: true,
       draftMarkdownUrl: true,
+      draftContentUrl: true,
+      draftFormat: true,
     },
   });
   if (!job) {
@@ -53,11 +55,15 @@ export async function GET(
         controller.enqueue(encoder.encode(`: ${msg}\n\n`));
       };
 
-      // Send initial snapshot from artifact + status
+      // Send initial snapshot from artifact + status.
+      // 按 draftFormat 恢复正确草稿来源：json 草稿优先读取 draftContentUrl，
+      // markdown 草稿读取 draftContentUrl 或 legacy draftMarkdownUrl。
+      const draftFormat = job.draftFormat === "json" ? "json" : "markdown";
+      const draftUrl = job.draftContentUrl ?? job.draftMarkdownUrl;
       let draft = "";
-      if (job.draftMarkdownUrl) {
+      if (draftUrl) {
         try {
-          const buf = await readArtifact(job.draftMarkdownUrl);
+          const buf = await readArtifact(draftUrl);
           draft = buf.toString("utf-8");
         } catch {
           draft = "";
@@ -67,6 +73,7 @@ export async function GET(
         type: "snapshot",
         status: job.status,
         draft,
+        format: draftFormat,
         offset: draft.length,
       };
       writeEvent(lastEventId ?? "snapshot-0", JSON.stringify(snapshot));

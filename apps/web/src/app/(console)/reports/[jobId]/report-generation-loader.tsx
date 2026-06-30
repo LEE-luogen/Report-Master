@@ -21,7 +21,7 @@ function getVisibleCount(activeStepId: WorkbenchStepId | null): number {
       return 1;
     case "parse_source":
       return 2;
-    case "generate_markdown":
+    case "generate_draft":
       return 4;
     default:
       return 0;
@@ -32,7 +32,7 @@ function getFilledCount(activeStepId: WorkbenchStepId | null): number {
   switch (activeStepId) {
     case "parse_source":
       return 1;
-    case "generate_markdown":
+    case "generate_draft":
       return 3;
     default:
       return 0;
@@ -42,11 +42,11 @@ function getFilledCount(activeStepId: WorkbenchStepId | null): number {
 function getActiveStepId(steps: WorkbenchTimelineStep[]): WorkbenchStepId | null {
   const active = steps.find((s) => s.status === "active");
   if (active) return active.id;
-  // 若 generate_markdown 已完成且后续步骤未完成，仍视为生成阶段
-  const md = steps.find((s) => s.id === "generate_markdown");
+  // 若 generate_draft 已完成且后续步骤未完成，仍视为生成阶段
+  const md = steps.find((s) => s.id === "generate_draft");
   const structured = steps.find((s) => s.id === "generate_structured");
   if (md?.status === "completed" && structured && structured.status !== "completed") {
-    return "generate_markdown";
+    return "generate_draft";
   }
   return null;
 }

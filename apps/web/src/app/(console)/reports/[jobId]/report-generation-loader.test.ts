@@ -29,7 +29,7 @@ describe("ReportGenerationLoader: getActiveStepId", () => {
     const steps = [
       step("wait", "completed", 1),
       step("parse_source", "active", 2),
-      step("generate_markdown", "pending", 3),
+      step("generate_draft", "pending", 3),
     ];
     assert.equal(getActiveStepId(steps), "parse_source");
   });
@@ -38,26 +38,26 @@ describe("ReportGenerationLoader: getActiveStepId", () => {
     const steps = [
       step("wait", "active", 1),
       step("parse_source", "pending", 2),
-      step("generate_markdown", "pending", 3),
+      step("generate_draft", "pending", 3),
     ];
     assert.equal(getActiveStepId(steps), "wait");
   });
 
-  it("keeps generate_markdown active when md is completed but structured pending", () => {
+  it("keeps generate_draft active when md is completed but structured pending", () => {
     const steps = [
       step("wait", "completed", 1),
       step("parse_source", "completed", 2),
-      step("generate_markdown", "completed", 3),
+      step("generate_draft", "completed", 3),
       step("generate_structured", "pending", 4),
     ];
-    assert.equal(getActiveStepId(steps), "generate_markdown");
+    assert.equal(getActiveStepId(steps), "generate_draft");
   });
 
   it("returns null when nothing is active and md is not finished", () => {
     const steps = [
       step("wait", "pending", 1),
       step("parse_source", "pending", 2),
-      step("generate_markdown", "pending", 3),
+      step("generate_draft", "pending", 3),
     ];
     assert.equal(getActiveStepId(steps), null);
   });
@@ -66,7 +66,7 @@ describe("ReportGenerationLoader: getActiveStepId", () => {
     const steps = [
       step("wait", "completed", 1),
       step("parse_source", "completed", 2),
-      step("generate_markdown", "completed", 3),
+      step("generate_draft", "completed", 3),
       step("generate_structured", "completed", 4),
     ];
     assert.equal(getActiveStepId(steps), null);
@@ -85,8 +85,8 @@ describe("ReportGenerationLoader: getVisibleCount / getFilledCount", () => {
   });
 
   it("generating shows 4 sections with first three filled", () => {
-    assert.equal(getVisibleCount("generate_markdown"), 4);
-    assert.equal(getFilledCount("generate_markdown"), 3);
+    assert.equal(getVisibleCount("generate_draft"), 4);
+    assert.equal(getFilledCount("generate_draft"), 3);
   });
 
   it("null active step shows nothing", () => {
@@ -129,10 +129,10 @@ describe("ReportGenerationLoader: scenario coverage", () => {
     const steps = [
       step("wait", "completed", 1),
       step("parse_source", "completed", 2),
-      step("generate_markdown", "active", 3),
+      step("generate_draft", "active", 3),
     ];
     const active = getActiveStepId(steps);
-    assert.equal(active, "generate_markdown");
+    assert.equal(active, "generate_draft");
     assert.equal(getVisibleCount(active), 4);
     assert.equal(getFilledCount(active), 3);
   });

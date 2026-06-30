@@ -13,9 +13,11 @@ import { buildTimeline, isRunningStatus } from "./timeline";
 import {
   buildDraftPreview,
   buildFinalPreview,
+  degradedPreview,
   emptyPreview,
   resolveReviewAnchor,
 } from "./preview";
+import { selectPreviewBuilder } from "./preview-builders";
 import type {
   ReportWorkspace,
   WorkbenchJobView,
@@ -33,6 +35,12 @@ interface PrismaJobLike {
   outputDocxUrl: string | null;
   contentJsonUrl: string | null;
   draftMarkdownUrl: string | null;
+  draftContentUrl: string | null;
+  draftFormat: string | null;
+  profileId: string | null;
+  profileVersion: string | null;
+  contentSchema: string | null;
+  rendererId: string | null;
   errorCode: string | null;
   errorMessage: string | null;
   createdAt: Date;
@@ -178,6 +186,47 @@ function collectBlockIds(preview: WorkbenchPreview): Set<string> {
   return ids;
 }
 
+/**
+ * 从已落盘的草稿 artifact 还原预览。
+ *
+ * - JSON 草稿：读取 draftContentUrl，交给 Preview Builder.draftFromJson；
+ *   解析失败返回 degraded（可诊断），不静默空预览。
+ * - Markdown 草稿：读取 draftContentUrl/draftMarkdownUrl，按 markdown 渲染。
+ * - 无任何草稿：返回 empty，调用方决定具体文案。
+ */
+async function buildDraftPreviewFromArtifacts(
+  job: PrismaJobLike,
+  builder: ReturnType<typeof selectPreviewBuilder>,
+  draftFormat: "markdown" | "json",
+  mode: "draft" | "partial",
+): Promise<WorkbenchPreview> {
+  if (draftFormat === "json") {
+    const buf = await readArtifactSafe(job.draftContentUrl ?? job.draftMarkdownUrl);
+    if (!buf) return emptyPreview("");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(buf.toString("utf-8"));
+    } catch {
+      return degradedPreview(
+        mode === "partial"
+          ? "已收到部分草稿，但 JSON 尚不完整，无法解析为预览"
+          : "草稿生成中，当前 JSON 片段尚不完整，暂无法解析为预览",
+      );
+    }
+    const built = builder?.draftFromJson(parsed, mode) ?? null;
+    if (built) return built;
+    return degradedPreview(
+      mode === "partial"
+        ? "已收到部分 JSON 草稿，但结构尚不足以渲染预览"
+        : "草稿生成中，JSON 结构尚不足以渲染预览",
+    );
+  }
+  // markdown
+  const buf = await readArtifactSafe(job.draftContentUrl ?? job.draftMarkdownUrl);
+  if (!buf) return emptyPreview("");
+  return buildDraftPreview(buf.toString("utf-8"), mode);
+}
+
 export async function buildReportWorkspace(
   job: PrismaJobLike,
 ): Promise<ReportWorkspace> {
@@ -193,40 +242,80 @@ export async function buildReportWorkspace(
   );
 
   // 2. 预览（终态优先读取 structured content；运行中或失败时使用草稿）
+  //    Preview Builder 由契约信息（profile_id+version → content_schema →
+  //    profile_id）选择，通用层不硬编码任何业务 Profile。
+  const builder = selectPreviewBuilder({
+    profileId: job.profileId,
+    profileVersion: job.profileVersion,
+    contentSchema: job.contentSchema,
+  });
+  const draftFormat: "markdown" | "json" =
+    job.draftFormat === "json" ? "json" : "markdown";
+
   let preview: WorkbenchPreview;
   const isCompleted = job.status === "completed" || job.status === "review_required";
+  const isFailed = ["failed", "content_failed", "template_failed"].includes(
+    job.status,
+  );
+
   if (isCompleted && job.contentJsonUrl) {
+    // 终态：读取最终 structured content / envelope。
     const buf = await readArtifactSafe(job.contentJsonUrl);
-    if (buf) {
-      try {
-        const parsed = JSON.parse(buf.toString("utf-8"));
-        preview = buildFinalPreview(parsed);
-      } catch {
-        preview = emptyPreview("内容预览读取失败，请下载 Word 文件查看完整报告");
-      }
+    if (!buf) {
+      preview = degradedPreview("内容预览读取失败，请下载 Word 文件查看完整报告");
     } else {
-      preview = emptyPreview("内容预览读取失败，请下载 Word 文件查看完整报告");
+      let parsed: unknown;
+      let parseOk = true;
+      try {
+        parsed = JSON.parse(buf.toString("utf-8"));
+      } catch {
+        parseOk = false;
+      }
+      if (!parseOk) {
+        preview = degradedPreview(
+          "内容预览解析失败（JSON 无法解析），请下载 Word 文件查看完整报告",
+        );
+      } else {
+        const built = builder
+          ? builder.finalFromContent(parsed)
+          : buildFinalPreview(parsed);
+        if (built && built.blocks.length > 0) {
+          preview = built;
+        } else {
+          // builder 无法解析该 envelope：回退尝试通用 Fix-JLK 解析，
+          // 仍失败则降级（绝不静默空预览）。
+          const fallback = buildFinalPreview(parsed);
+          preview =
+            fallback.blocks.length > 0
+              ? fallback
+              : degradedPreview(
+                  "内容预览结构无法识别，请下载 Word 文件查看完整报告",
+                );
+        }
+      }
     }
   } else if (isCompleted) {
-    // 完成但没有 contentJsonUrl，尝试从 draft 中渲染
-    const draftBuf = await readArtifactSafe(job.draftMarkdownUrl);
-    preview = draftBuf
-      ? buildDraftPreview(draftBuf.toString("utf-8"), "draft")
-      : emptyPreview("内容预览，最终排版以 Word 文件为准");
+    // 完成但没有 contentJsonUrl：尝试从 draft 还原。
+    preview = await buildDraftPreviewFromArtifacts(job, builder, draftFormat, "draft");
+    if (preview.mode === "empty") {
+      preview = emptyPreview("内容预览，最终排版以 Word 文件为准");
+    }
+  } else if (job.status === "queued" || job.status === "draft") {
+    preview = emptyPreview("Agent 尚未启动，报告正文将在生成开始后展示");
   } else {
-    const isFailed = ["failed", "content_failed", "template_failed"].includes(
-      job.status,
+    // 运行中或失败：用已落盘的草稿（markdown 或 json）渲染。
+    preview = await buildDraftPreviewFromArtifacts(
+      job,
+      builder,
+      draftFormat,
+      isFailed ? "partial" : "draft",
     );
-    const draftBuf = await readArtifactSafe(job.draftMarkdownUrl);
-    if (draftBuf) {
-      const md = draftBuf.toString("utf-8");
-      preview = buildDraftPreview(md, isFailed ? "partial" : "draft");
-    } else if (job.status === "queued" || job.status === "draft") {
-      preview = emptyPreview("Agent 尚未启动，报告正文将在生成开始后展示");
-    } else if (isFailed) {
-      preview = emptyPreview("本次生成在收到草稿前已失败，未能保留正文");
-    } else {
-      preview = emptyPreview("Agent 正在准备报告草稿，请稍候");
+    if (preview.mode === "empty") {
+      if (isFailed) {
+        preview = emptyPreview("本次生成在收到草稿前已失败，未能保留正文");
+      } else {
+        preview = emptyPreview("Agent 正在准备报告草稿，请稍候");
+      }
     }
   }
 

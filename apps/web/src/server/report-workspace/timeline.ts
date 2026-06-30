@@ -35,7 +35,7 @@ interface JobLike {
 const STEP_ORDER: WorkbenchStepId[] = [
   "wait",
   "parse_source",
-  "generate_markdown",
+  "generate_draft",
   "generate_structured",
   "render_template",
   "complete",
@@ -50,9 +50,9 @@ const STEP_DEFS: Record<
     name: "读取并解析问卷",
     description: "读取 Excel 问卷，提取题目、选项与有效样本数",
   },
-  generate_markdown: {
+  generate_draft: {
     name: "分析数据并生成报告草稿",
-    description: "调用大模型按章节结构生成 Markdown 草稿",
+    description: "调用大模型按章节结构生成报告草稿（Markdown 或 JSON）",
   },
   generate_structured: {
     name: "构建结构化报告内容",
@@ -71,7 +71,9 @@ const STEP_DEFS: Record<
 /** 旧 phase → step_id 映射；旧任务事件缺乏 payload.step_id 时使用。 */
 const PHASE_TO_STEP: Record<string, WorkbenchStepId> = {
   parse_source: "parse_source",
-  generate_markdown: "generate_markdown",
+  // legacy: 旧任务用 generate_markdown，新任务统一用 generate_draft。
+  generate_markdown: "generate_draft",
+  generate_draft: "generate_draft",
   generate_content: "generate_structured",
   generate_structured: "generate_structured",
   render_template: "render_template",
@@ -82,7 +84,7 @@ const PHASE_TO_STEP: Record<string, WorkbenchStepId> = {
 const STATUS_TO_ACTIVE_STEP: Record<string, WorkbenchStepId> = {
   queued: "wait",
   parsing: "parse_source",
-  generating_content: "generate_markdown",
+  generating_content: "generate_draft",
   rendering_template: "render_template",
   validating: "render_template",
 };
@@ -95,7 +97,7 @@ const STATUS_TERMINAL_OK = new Set([
 const STATUS_TERMINAL_FAILED: Record<string, WorkbenchStepId> = {
   // 通用失败 → 时间轴上落到当前步骤。具体值在 reduceEvents 时再修正。
   failed: "parse_source",
-  content_failed: "generate_markdown",
+  content_failed: "generate_draft",
   template_failed: "render_template",
 };
 
@@ -132,9 +134,16 @@ function readNewPayload(
     return { stepId: null, stepStatus: null, displayMessage: null };
   }
   const p = payload as NewEventPayload;
+  // legacy 别名：旧事件 payload.step_id 仍是 generate_markdown。
+  const rawStepId =
+    typeof p.step_id === "string"
+      ? p.step_id === "generate_markdown"
+        ? "generate_draft"
+        : p.step_id
+      : null;
   const stepId =
-    typeof p.step_id === "string" && (STEP_ORDER as string[]).includes(p.step_id)
-      ? (p.step_id as WorkbenchStepId)
+    rawStepId && (STEP_ORDER as string[]).includes(rawStepId)
+      ? (rawStepId as WorkbenchStepId)
       : null;
   const ss = typeof p.step_status === "string" ? p.step_status : null;
   const stepStatus: WorkbenchStepStatus | null =

@@ -46,10 +46,10 @@ describe("buildTimeline", () => {
     const findStep = (id: string) => steps.find((s) => s.id === id)!;
     assert.equal(findStep("wait").status, "completed");
     assert.equal(findStep("parse_source").status, "active");
-    assert.equal(findStep("generate_markdown").status, "pending");
+    assert.equal(findStep("generate_draft").status, "pending");
   });
 
-  it("legacy generating_content puts generate_markdown active", () => {
+  it("legacy generating_content puts generate_draft active (generate_markdown phase alias)", () => {
     const steps = buildTimeline(
       {
         status: "generating_content",
@@ -64,7 +64,7 @@ describe("buildTimeline", () => {
     );
     const m = (id: string) => steps.find((s) => s.id === id)!;
     assert.equal(m("parse_source").status, "completed");
-    assert.equal(m("generate_markdown").status, "active");
+    assert.equal(m("generate_draft").status, "active");
     assert.equal(m("generate_structured").status, "pending");
   });
 
@@ -77,20 +77,20 @@ describe("buildTimeline", () => {
         failedAt: null,
       },
       [
-        ev("generate_markdown", "info", "AI 草稿生成中", {
-          step_id: "generate_markdown",
+        ev("generate_draft", "info", "AI 草稿生成中", {
+          step_id: "generate_draft",
           step_status: "started",
           display_message: "AI 草稿生成中",
         }),
-        ev("generate_markdown", "info", "草稿就绪", {
-          step_id: "generate_markdown",
+        ev("generate_draft", "info", "草稿就绪", {
+          step_id: "generate_draft",
           step_status: "completed",
         }),
       ],
     );
     const m = (id: string) => steps.find((s) => s.id === id)!;
-    assert.equal(m("generate_markdown").status, "completed");
-    assert.equal(m("generate_markdown").message, "AI 草稿生成中");
+    assert.equal(m("generate_draft").status, "completed");
+    assert.equal(m("generate_draft").message, "AI 草稿生成中");
   });
 
   it("completed status marks all steps complete", () => {
@@ -122,7 +122,7 @@ describe("buildTimeline", () => {
     assert.equal(last.status, "warning");
   });
 
-  it("content_failed: generate_markdown failed, downstream pending", () => {
+  it("content_failed: generate_draft failed (legacy generate_markdown step_id), downstream pending", () => {
     const steps = buildTimeline(
       {
         status: "content_failed",
@@ -140,7 +140,7 @@ describe("buildTimeline", () => {
     );
     const m = (id: string) => steps.find((s) => s.id === id)!;
     assert.equal(m("parse_source").status, "completed");
-    assert.equal(m("generate_markdown").status, "failed");
+    assert.equal(m("generate_draft").status, "failed");
     assert.equal(m("generate_structured").status, "pending");
     assert.equal(m("render_template").status, "pending");
   });

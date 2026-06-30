@@ -74,6 +74,11 @@ export default function ReportWorkbench({ initialWorkspace }: ReportWorkbenchPro
   const [draftMarkdown, setDraftMarkdown] = useState<string>(
     initialWorkspace.preview.draftMarkdown ?? "",
   );
+  // 草稿格式：markdown 草稿在客户端按 markdown 渐进渲染；json 草稿由服务端
+  // 重建预览（workspace.preview），客户端不拼接文本。
+  const [draftFormat, setDraftFormat] = useState<"markdown" | "json">(
+    initialWorkspace.preview.draftFormat === "json" ? "json" : "markdown",
+  );
   const [mobileTab, setMobileTab] = useState<MobileTab>("process");
   const [autoFollow, setAutoFollow] = useState(true);
   const [activeReviewId, setActiveReviewId] = useState<string | null>(null);
@@ -89,11 +94,19 @@ export default function ReportWorkbench({ initialWorkspace }: ReportWorkbenchPro
       {
         onWorkspaceUpdate: (next) => {
           setWorkspace(next);
+          setDraftFormat(
+            next.preview.draftFormat === "json" ? "json" : "markdown",
+          );
           if (next.preview.draftMarkdown) {
             setDraftMarkdown(next.preview.draftMarkdown);
           }
         },
-        onDraftDelta: (offset, text) => {
+        onDraftDelta: (offset, text, format) => {
+          setDraftFormat(format);
+          if (format === "json") {
+            // JSON 草稿不在客户端拼接；预览由 onWorkspaceUpdate 刷新。
+            return;
+          }
           setDraftMarkdown((prev) => {
             if (offset === 0) return text;
             if (offset <= prev.length) {
@@ -154,16 +167,18 @@ export default function ReportWorkbench({ initialWorkspace }: ReportWorkbenchPro
   }, []);
 
   // 当工作台 preview 模式为 final 时，使用最终预览；运行中或失败保留草稿。
+  // markdown 草稿在客户端按增量重建；json 草稿与 degraded 直接用服务端预览。
   const previewForRender = useMemo(() => {
     if (workspace.preview.mode === "final") return workspace.preview;
+    if (workspace.preview.mode === "degraded") return workspace.preview;
     const isFailed = ["failed", "content_failed", "template_failed"].includes(
       workspace.job.status,
     );
-    if (draftMarkdown) {
+    if (draftFormat === "markdown" && draftMarkdown) {
       return buildDraftPreview(draftMarkdown, isFailed ? "partial" : "draft");
     }
     return workspace.preview;
-  }, [workspace.preview, workspace.job.status, draftMarkdown]);
+  }, [workspace.preview, workspace.job.status, draftMarkdown, draftFormat]);
 
   const previewBlockIds = useMemo(() => {
     const s = new Set<string>();

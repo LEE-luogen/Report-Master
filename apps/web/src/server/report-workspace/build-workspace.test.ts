@@ -1,7 +1,43 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { buildReportWorkspace } from "./build-workspace";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const ENVELOPE = readFileSync(
+  join(__dirname, "__fixtures__", "kangcai-v2-envelope.json"),
+  "utf-8",
+);
+
+/** 写一个临时 artifact 文件并返回 file:// URL（buildReportWorkspace 通过
+ *  storage.readArtifact 读取真实文件）。 */
+function writeArtifact(name: string, content: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "jskc-ws-"));
+  const p = join(dir, name);
+  writeFileSync(p, content, "utf-8");
+  return `file://${p}`;
+}
+
+const KANGCAI_SELECTOR = {
+  profileId: "jiangsu-kangcai-patient-questionnaire",
+  profileVersion: "2.0.0",
+  contentSchema: "jiangsu-kangcai-content-v2",
+  rendererId: "kangcai-docx-v2",
+};
+
+const JSON_DRAFT = JSON.stringify({
+  meta: { theme: "厄贝沙坦满意度调研" },
+  overview: "概述草稿。",
+  background: ["背景草稿一"],
+  question_analysis: {
+    q01: { intro: "题目草稿。", insights: ["洞察一", "洞察二"] },
+  },
+  summary: { overall: "总体草稿。" },
+});
 
 function makeJob(overrides: Partial<Parameters<typeof buildReportWorkspace>[0]> = {}) {
   const base = {
@@ -14,6 +50,12 @@ function makeJob(overrides: Partial<Parameters<typeof buildReportWorkspace>[0]> 
     outputDocxUrl: null,
     contentJsonUrl: null,
     draftMarkdownUrl: null,
+    draftContentUrl: null,
+    draftFormat: null,
+    profileId: null,
+    profileVersion: null,
+    contentSchema: null,
+    rendererId: null,
     errorCode: null,
     errorMessage: null,
     createdAt: new Date("2026-01-01T00:00:00Z"),
@@ -46,7 +88,7 @@ describe("buildReportWorkspace", () => {
     assert.equal(ws.steps[0].status, "active");
   });
 
-  it("legacy running job (no payload) maps generate_markdown active", async () => {
+  it("legacy running job (no payload) maps generate_markdown→generate_draft active", async () => {
     const ws = await buildReportWorkspace(
       makeJob({
         status: "generating_content",
@@ -73,7 +115,7 @@ describe("buildReportWorkspace", () => {
     );
     const stepMap = Object.fromEntries(ws.steps.map((s) => [s.id, s.status]));
     assert.equal(stepMap.parse_source, "completed");
-    assert.equal(stepMap.generate_markdown, "active");
+    assert.equal(stepMap.generate_draft, "active");
     assert.equal(stepMap.generate_structured, "pending");
     assert.equal(ws.isRunning, true);
   });
@@ -119,8 +161,8 @@ describe("buildReportWorkspace", () => {
     // 没有 draft 文件 → empty
     assert.equal(ws.preview.mode, "empty");
     assert.equal(ws.job.downloadable, false);
-    // 失败步骤
-    const step = ws.steps.find((s) => s.id === "generate_markdown");
+    // 失败步骤（legacy step_id generate_markdown 映射到 generate_draft）
+    const step = ws.steps.find((s) => s.id === "generate_draft");
     assert.equal(step?.status, "failed");
   });
 
@@ -174,5 +216,120 @@ describe("buildReportWorkspace", () => {
     assert.equal(ws.reviewIssues[0].anchorId, null);
     assert.equal(ws.reviewIssues[1].code, "GENERIC");
     assert.equal(ws.reviewIssues[1].anchorId, null);
+  });
+});
+
+describe("buildReportWorkspace: kangcai v2 JSON draft + envelope", () => {
+  it("running job renders JSON draft into a non-empty preview", async () => {
+    const ws = await buildReportWorkspace(
+      makeJob({
+        ...KANGCAI_SELECTOR,
+        status: "generating_content",
+        startedAt: new Date(),
+        draftFormat: "json",
+        draftContentUrl: writeArtifact("draft.json", JSON_DRAFT),
+        events: [],
+      }),
+    );
+    assert.equal(ws.preview.draftFormat, "json");
+    assert.ok(ws.preview.blocks.length > 0, "JSON draft must produce blocks");
+    assert.ok(["draft", "partial"].includes(ws.preview.mode));
+    assert.ok(ws.preview.blocks.some((b) => b.id.startsWith("question-")));
+  });
+
+  it("failed job keeps partial JSON draft preview", async () => {
+    const ws = await buildReportWorkspace(
+      makeJob({
+        ...KANGCAI_SELECTOR,
+        status: "content_failed",
+        errorCode: "CONTENT_GENERATION_FAILED",
+        errorMessage: "中断",
+        failedAt: new Date(),
+        draftFormat: "json",
+        draftContentUrl: writeArtifact("draft.json", JSON_DRAFT),
+        events: [
+          {
+            id: "e1",
+            phase: "generate_content",
+            level: "error",
+            message: "中断",
+            payload: { step_id: "generate_draft", step_status: "failed" },
+            createdAt: new Date(),
+          },
+        ],
+      }),
+    );
+    assert.equal(ws.preview.mode, "partial");
+    assert.ok(ws.preview.blocks.length > 0);
+  });
+
+  it("malformed JSON draft yields a diagnosable degraded preview (never silent empty)", async () => {
+    const ws = await buildReportWorkspace(
+      makeJob({
+        ...KANGCAI_SELECTOR,
+        status: "generating_content",
+        startedAt: new Date(),
+        draftFormat: "json",
+        draftContentUrl: writeArtifact("draft.json", "{ not valid json"),
+        events: [],
+      }),
+    );
+    assert.equal(ws.preview.mode, "degraded");
+    assert.ok(ws.preview.notice.length > 0);
+  });
+
+  it("completed job reads final envelope (content JSON) into non-empty preview", async () => {
+    const ws = await buildReportWorkspace(
+      makeJob({
+        ...KANGCAI_SELECTOR,
+        status: "completed",
+        outputDocxUrl: "file:///tmp/r.docx",
+        startedAt: new Date(),
+        completedAt: new Date(),
+        contentJsonUrl: writeArtifact("content.json", ENVELOPE),
+        events: [],
+      }),
+    );
+    assert.equal(ws.preview.mode, "final");
+    assert.ok(ws.preview.blocks.length > 0);
+    assert.ok(ws.preview.outline.length > 0);
+    // 维度章节、问题标题、数据表
+    assert.ok(ws.preview.blocks.some((b) => b.id.startsWith("question-")));
+    assert.ok(ws.preview.blocks.some((b) => b.type === "table"));
+  });
+
+  it("completed job with malformed content JSON degrades (does not crash or show empty)", async () => {
+    const ws = await buildReportWorkspace(
+      makeJob({
+        ...KANGCAI_SELECTOR,
+        status: "completed",
+        outputDocxUrl: "file:///tmp/r.docx",
+        startedAt: new Date(),
+        completedAt: new Date(),
+        contentJsonUrl: writeArtifact("content.json", "not-json"),
+        events: [],
+      }),
+    );
+    assert.equal(ws.preview.mode, "degraded");
+  });
+
+  it("markdown draft (Fix-JLK regression) still renders via legacy path", async () => {
+    const md = "## 前言\n这是草稿正文。\n\n### 4.1 维度\n分析文本。";
+    const ws = await buildReportWorkspace(
+      makeJob({
+        profileId: "fix-jlk-patient-questionnaire",
+        profileVersion: "1.0.0",
+        contentSchema: "fix-jlk-content-v1",
+        rendererId: "fix-jlk-docx-v1",
+        status: "generating_content",
+        startedAt: new Date(),
+        draftFormat: "markdown",
+        draftMarkdownUrl: writeArtifact("draft.md", md),
+        events: [],
+      }),
+    );
+    assert.equal(ws.preview.draftFormat, "markdown");
+    assert.ok(ws.preview.blocks.length > 0);
+    assert.ok(ws.preview.blocks.some((b) => b.type === "heading"));
   });
 });
