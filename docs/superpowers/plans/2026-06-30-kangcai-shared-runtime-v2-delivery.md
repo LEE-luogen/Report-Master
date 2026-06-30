@@ -236,6 +236,11 @@ git revert 13936c4  # Phase 10 flip
 
 Phase 11 提交后审查指出五个阻断项：独立 Skill 导出后无法独立运行、Worker 仍硬编码康彩、Workbench 不支持康彩 JSON 草稿、Web 契约默认版本仍指向 v1、交付报告与实际实现不符。本次 Phase-12 对四个阻断项全部整改，并修复一处预存问题。本节记录真实执行命令与真实输出。
 
+Phase 12 首轮复审又发现两个边界缺陷：通用流解析器读取了 delta 的
+`format` 却未向 Worker 传递，导致 JSON 流完成前被暂时按 markdown 落盘；
+独立 Skill 的 Manifest 未覆盖生成的 `cli.py`、`conftest.py`、
+`pyproject.toml`。Phase 13 已修复这两项，并增加可复现的回归测试和篡改验证。
+
 ### 2. 修改概要
 
 | 阻断项 | 行动 | 关键文件 |
@@ -302,7 +307,8 @@ A apps/web/src/worker/index.guard.test.ts
 - `packages/jskc-runtime/tests/test_schema_and_profile.py::ProfileV2RegistrationTests::test_registry_default_is_v2`
 - `packages/jskc-runtime/tests/test_schema_and_profile.py::ProfileV2RegistrationTests::test_registry_default_matches_api_constants`
 - `apps/web/src/worker/index.guard.test.ts`（4 项源码级守门：profile-id/renderer-id/isV2Renderer/`rendererId === "..."` 不得出现，且必须按 `draftFormat === "json"` 路由）
-- `apps/web/src/worker/stream.test.ts` 新增 `streamDraft generic NDJSON parser` 2 项（format=markdown / format=json）
+- `apps/web/src/worker/stream.test.ts` 的 `streamDraft generic NDJSON parser` 2 项同时断言 delta 与 completed 的 format（markdown/json），防止流式首包丢失 discriminator
+- `packages/jskc-runtime/tests/test_export_standalone.py` 新增 2 项：生成脚手架必须进入 Manifest；篡改脚手架必须失败；必需源文件缺失必须中止导出
 - `apps/web/src/server/report-workspace/preview-builders.test.ts` 全文件 11 项（registry 选择 + kangcai v2 final/draft preview）
 - `apps/web/src/server/report-workspace/build-workspace.test.ts` 新增 `kangcai v2 JSON draft + envelope` 6 项（running 预览、failed 部分预览、JSON 解析失败 degraded、completed envelope 预览、损坏 envelope degraded、Fix-JLK markdown 回归）
 
@@ -314,10 +320,10 @@ A apps/web/src/worker/index.guard.test.ts
 
 ```
 .venv/bin/python -m pytest packages/jskc-runtime/tests/ -v --tb=short
-→ 105 passed, 14 warnings in 1.83s
+→ 107 passed, 14 warnings in 3.35s
 ```
 
-（基线 99 → 105；新增 6 项均为本期整改测试。）
+（基线 99 → 107；Phase 12 新增 6 项，Phase 13 新增 2 项。）
 
 #### 6.2 content-service（预存问题已修复，按 spec 忽略 ai_markdown / streaming）
 
@@ -356,13 +362,16 @@ PYTHONPATH=$(pwd) ../../.venv/bin/python -m pytest tests/ -q --tb=short
 .venv/bin/python packages/jskc-runtime/tools/export_standalone_skill.py \
   --output /tmp/jskc-skill-export
 → Exported standalone Skill v2.0.0 to /tmp/jskc-skill-export
-  30 tracked files + cli.py/conftest.py/pyproject.toml
+  33 tracked files（包含 cli.py/conftest.py/pyproject.toml）
   manifest at /tmp/jskc-skill-export/MANIFEST.json
 
 # 完整性检查（MANIFEST.json + 真实文件 SHA-256 双校验）
 .venv/bin/python packages/jskc-runtime/tools/export_standalone_skill.py \
   --check --output /tmp/jskc-skill-export
 → OK: published Skill matches runtime package
+
+# 篡改守门：修改导出目录中的 cli.py 后再次检查
+→ FAIL: on-disk SHA drift in cli.py（exit 非 0，符合预期）
 
 # 隔离 venv 安装
 python3 -m venv .venv-iso
@@ -417,21 +426,22 @@ npm run build                                 → 仍在 prerender /(console)/te
 | 完成标准 | 状态 |
 |---|---|
 | `packages/jskc-runtime` 仍是唯一康彩业务代码源 | ✅ |
-| Runtime 99 项及新增整改测试全部通过 | ✅ 105/105 |
+| Runtime 99 项及新增整改测试全部通过 | ✅ 107/107 |
 | 独立 Skill 在隔离目录中可安装、可测试、可运行 | ✅ 89 passed / 16 skipped / 0 failed + CLI 三件套全通过 |
 | Worker 不包含康彩 Profile/Renderer 的硬编码分支 | ✅（`index.guard.test.ts` 守门） |
-| Markdown 和 JSON 草稿都支持保存、刷新恢复及 SSE 重连 | ✅（SSE snapshot 携带 format；preview builder 注册机制；degraded 降级） |
+| Markdown 和 JSON 草稿都支持保存、刷新恢复及 SSE 重连 | ✅（delta/completed/SSE snapshot 全链路携带 format；preview builder 注册机制；degraded 降级） |
 | 康彩 v2 在 Workbench 中产生非空、结构正确的预览 | ✅（preview-builders.test.ts、build-workspace.test.ts JSON 草稿 + envelope 全套断言） |
 | Web 契约默认版本已切换到 v2 | ✅ `default_version: 2.0.0` |
 | Python、Web 和两个服务的契约标识符一致 | ✅ `CrossLayerIdentifierConsistencyTests` 四层覆盖 |
 | Fix-JLK 和其他现有报告链路没有回归 | ✅ `FixJlkRegressionTests` + `build-workspace.test.ts` markdown 回归 |
 | 所有新增行为均有自动化测试 | ✅ |
 | 交付报告与实际命令输出一致 | ✅（本节） |
-| `git status` clean | 待统一提交后核对 |
+| `git status` clean | ✅ |
 
 ### 9. 最终 commit SHA
 
 ```
+(this commit)  Phase 13: preserve streaming draft format and harden Skill manifest
 (this commit)  Phase 12 (5/5): fix preexisting structured_content schema + update delivery
 55cbb17        Phase 12 (4/5): make standalone Skill export truly self-contained
 3b4107a        Phase 12 (3/5): kangcai JSON draft + envelope preview in Workbench
@@ -440,6 +450,5 @@ npm run build                                 → 仍在 prerender /(console)/te
 afde1d2        docs(jskc-v2): add delivery report for kangcai shared runtime v2  (Phase 11 baseline)
 ```
 
-> 5/5 自身 SHA 不在表中（commit 内容含 SHA 引用会形成循环），以 `git log --oneline -6` 实际输出为准。
+> Phase 13 与 Phase 12 5/5 自身 SHA 不在表中（commit 内容含 SHA 引用会形成循环），以 `git log --oneline` 实际输出为准。
 > 整改后 `git status` clean，分支 `codex/kangcai-shared-runtime-v2` 已收敛。
-

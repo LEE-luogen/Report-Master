@@ -642,6 +642,10 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
         });
         for await (const event of stream) {
           if (event.type === "delta") {
+            // The generic endpoint supplies format on every delta. Update it
+            // before snapshotting/emitting so JSON is never persisted or
+            // rendered as markdown while the stream is still in progress.
+            draftFormat = event.format ?? draftFormat;
             await draftSnap.append(event.text);
             await liveEmitter.emit("content.delta", {
               offset: event.offset,

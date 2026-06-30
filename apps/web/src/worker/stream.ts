@@ -170,6 +170,8 @@ export interface ContentStreamDelta {
   type: "delta";
   text: string;
   offset: number;
+  /** Format discriminator supplied by the generic draft endpoint. */
+  format?: "markdown" | "json" | string;
 }
 export interface ContentStreamCompleted {
   type: "completed";
@@ -375,7 +377,7 @@ export async function* streamDraft(
       if (type === "content.delta") {
         const text = typeof parsed.text === "string" ? parsed.text : "";
         const offset = typeof parsed.offset === "number" ? parsed.offset : 0;
-        yield { type: "delta", text, offset };
+        yield { type: "delta", text, offset, format };
       } else if (type === "content.completed") {
         // JSON completed: content is the parsed JSON object.
         // Markdown completed: content is a string.

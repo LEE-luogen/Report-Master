@@ -167,6 +167,11 @@ describe("streamDraft generic NDJSON parser (format discriminator)", () => {
         events.push(ev);
       }
       const completed = events.find((e) => e.type === "completed");
+      const delta = events.find((e) => e.type === "delta");
+      assert.ok(delta);
+      if (delta?.type === "delta") {
+        assert.equal(delta.format, "markdown");
+      }
       assert.ok(completed);
       if (completed?.type === "completed") {
         assert.equal(completed.format, "markdown");
@@ -180,6 +185,7 @@ describe("streamDraft generic NDJSON parser (format discriminator)", () => {
   it("carries format=json and serialises object content", async () => {
     const obj = { meta: { theme: "t" }, overview: "ok" };
     const lines = [
+      JSON.stringify({ type: "content.delta", format: "json", offset: 0, text: '{"meta":' }) + "\n",
       JSON.stringify({ type: "content.completed", format: "json", content: obj, length: 0 }) + "\n",
     ];
     const realFetch = globalThis.fetch;
@@ -196,6 +202,11 @@ describe("streamDraft generic NDJSON parser (format discriminator)", () => {
         events.push(ev);
       }
       const completed = events.find((e) => e.type === "completed");
+      const delta = events.find((e) => e.type === "delta");
+      assert.ok(delta);
+      if (delta?.type === "delta") {
+        assert.equal(delta.format, "json");
+      }
       assert.ok(completed);
       if (completed?.type === "completed") {
         assert.equal(completed.format, "json");

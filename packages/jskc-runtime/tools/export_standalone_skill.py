@@ -34,6 +34,7 @@ import hashlib
 import json
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
@@ -94,6 +95,7 @@ def _sha256(path: Path) -> str:
 def _collect_files() -> list[tuple[Path, str]]:
     """Return (absolute_path, relative_path) pairs for all files to export."""
     result = []
+    missing = []
     for rel in _INCLUDES:
         abs_path = PACKAGE_ROOT / rel
         if abs_path.exists():
@@ -101,7 +103,10 @@ def _collect_files() -> list[tuple[Path, str]]:
         elif rel in _OPTIONAL_INCLUDES:
             continue
         else:
-            print(f"WARNING: required file missing: {rel}", file=sys.stderr)
+            missing.append(rel)
+    if missing:
+        joined = ", ".join(missing)
+        raise FileNotFoundError(f"required export file(s) missing: {joined}")
     return result
 
 
@@ -141,10 +146,37 @@ def export(output_dir: Path, *, check: bool = False) -> bool:
         return False
 
     version = _read_runtime_version()
-    manifest = _build_manifest(files, version)
-
     if check:
+        # Materialise a deterministic reference export so generated files are
+        # checked with the same SHA-256 guarantees as copied source files.
+        with tempfile.TemporaryDirectory() as tmp:
+            reference_dir = Path(tmp) / "skill"
+            exported_files = _materialize(reference_dir, files, version)
+            manifest = _build_manifest(exported_files, version)
         return _check(output_dir, manifest)
+
+    exported_files = _materialize(output_dir, files, version)
+    manifest = _build_manifest(exported_files, version)
+
+    # Write manifest
+    manifest_path = output_dir / "MANIFEST.json"
+    manifest_path.write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+    print(f"Exported standalone Skill v{version} to {output_dir}")
+    print(f"  {len(exported_files)} tracked files")
+    print(f"  manifest at {manifest_path}")
+    return True
+
+
+def _materialize(
+    output_dir: Path,
+    files: list[tuple[Path, str]],
+    version: str,
+) -> list[tuple[Path, str]]:
+    """Write an export and return every file that its manifest must cover."""
 
     # Write to output directory
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -157,18 +189,9 @@ def export(output_dir: Path, *, check: bool = False) -> bool:
     _write_cli_wrapper(output_dir)
     _write_conftest(output_dir)
     _write_pyproject(output_dir, version)
-
-    # Write manifest
-    manifest_path = output_dir / "MANIFEST.json"
-    manifest_path.write_text(
-        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-
-    print(f"Exported standalone Skill v{version} to {output_dir}")
-    print(f"  {len(files)} tracked files + cli.py/conftest.py/pyproject.toml")
-    print(f"  manifest at {manifest_path}")
-    return True
+    relative_paths = [rel for _, rel in files]
+    relative_paths.extend(["cli.py", "conftest.py", "pyproject.toml"])
+    return [(output_dir / rel, rel) for rel in relative_paths]
 
 
 def _check(published_dir: Path, expected_manifest: dict) -> bool:
