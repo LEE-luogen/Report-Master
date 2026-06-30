@@ -89,31 +89,6 @@ def _legacy_output_validator(docx_path: Path, payload: dict) -> None:
         raise ValueError("; ".join(str(e) for e in errors) or "输出验收失败")
 
 
-def _kangcai_adapter(*, content_v1: dict, template_type: str, template_doc: Path) -> dict:
-    """Kangcai content adapter: passes the envelope through as-is.
-
-    The renderer consumes ``jiangsu-kangcai-content-v1`` directly. We attach a
-    few derived hints so the renderer never has to peek at ``content_v1.meta``.
-    """
-    from scripts.kangcai_renderer import build_kangcai_payload
-
-    return build_kangcai_payload(
-        content_v1=content_v1,
-        template_type=template_type,
-        template_doc=template_doc,
-    )
-
-
-def _kangcai_renderer_factory(template_path: Path, payload: dict) -> _RendererImpl:
-    from scripts.kangcai_renderer import KangcaiRenderer
-    return KangcaiRenderer(template_path, payload)
-
-
-def _kangcai_output_validator(docx_path: Path, payload: dict) -> None:
-    from scripts.kangcai_renderer import validate_kangcai_output
-    validate_kangcai_output(docx_path, payload)
-
-
 # ---------- Kangcai v2: thin adapter over jskc_runtime ----------
 
 def _kangcai_v2_adapter(*, content_v1: dict, template_type: str, template_doc: Path) -> dict:
@@ -146,16 +121,6 @@ _RENDERERS: dict[str, RendererEntry] = {
         renderer_factory=_legacy_renderer_factory,
         output_validator=_legacy_output_validator,
         description="Fix-JLK efficacy template, legacy bridge + TemplateRenderer.",
-    ),
-    "kangcai-docx-v1": RendererEntry(
-        renderer_id="kangcai-docx-v1",
-        manifest_path=ROOT / "templates" / "kangcai" / "manifest.json",
-        template_docx_path=ROOT / "templates" / "kangcai" / "template.docx",
-        template_id="kangcai-v1",
-        content_adapter=_kangcai_adapter,
-        renderer_factory=_kangcai_renderer_factory,
-        output_validator=_kangcai_output_validator,
-        description="Jiangsu Kangcai template, prototype-cloning renderer.",
     ),
     "kangcai-docx-v2": RendererEntry(
         renderer_id="kangcai-docx-v2",

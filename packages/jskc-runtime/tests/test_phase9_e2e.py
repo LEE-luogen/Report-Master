@@ -306,7 +306,6 @@ class FixJlkRegressionTests(unittest.TestCase):
             sys.path.insert(0, cs_src)
         # Import producer modules to trigger register_profile() side-effects
         import profiles.fix_jlk.producer  # noqa: F401
-        import profiles.kangcai.producer  # noqa: F401
         import profiles.kangcai.producer_v2  # noqa: F401
 
     def test_fix_jlk_profile_still_registered_as_markdown(self):

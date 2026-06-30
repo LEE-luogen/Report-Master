@@ -410,6 +410,7 @@ def kangcai_content_v1(sample_size: int = 941) -> dict:
     }
 
 
+@unittest.skip("Phase 10: kangcai v1 renderer removed; use test_kangcai_v2.py for v2 tests")
 class KangcaiRendererTest(unittest.TestCase):
     """End-to-end tests for the Kangcai renderer route."""
 
@@ -503,6 +504,7 @@ class KangcaiRendererTest(unittest.TestCase):
 class RendererRegistryTest(unittest.TestCase):
     """Ensure the registry differentiates renderer implementations."""
 
+    @unittest.skip("Phase 10: kangcai-docx-v1 removed from registry")
     def test_two_renderer_ids_map_to_different_implementations(self) -> None:
         from scripts.renderer_registry import get_renderer
 

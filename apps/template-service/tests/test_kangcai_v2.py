@@ -44,9 +44,9 @@ class RendererRegistryV2Tests(unittest.TestCase):
         self.assertTrue(entry.template_docx_path.exists())
         self.assertTrue(entry.manifest_path.exists())
 
-    def test_both_v1_and_v2_listed(self):
+    def test_v2_listed_after_v1_removal(self):
         ids = {r["renderer_id"] for r in list_renderers()}
-        self.assertIn("kangcai-docx-v1", ids)
+        self.assertNotIn("kangcai-docx-v1", ids)
         self.assertIn("kangcai-docx-v2", ids)
 
 

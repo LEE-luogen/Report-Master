@@ -60,8 +60,7 @@ from scripts.error_codes import RepairFailureCode  # noqa: E402
 from scripts.error_codes import ErrorCode as ErrorCodeClass, ErrorSeverity, get_error_severity  # noqa: E402
 from scripts.profile_registry import get_producer, get_preflight, get_profile, list_profiles  # noqa: E402
 import profiles.fix_jlk.producer  # noqa: E402 — triggers profile registration
-import profiles.kangcai.producer  # noqa: E402 — triggers kangcai profile registration
-import profiles.kangcai.producer_v2  # noqa: E402 — Phase 4: register kangcai v2
+import profiles.kangcai.producer_v2  # noqa: E402 — register kangcai v2 (default)
 
 
 logger = logging.getLogger("content_service")

@@ -389,7 +389,7 @@ async function seedKangcaiTemplate() {
       const res = await fetch(`${templateServiceUrl}/scan`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ renderer_id: "kangcai-docx-v1", template_version: "1" }),
+        body: JSON.stringify({ renderer_id: "kangcai-docx-v2", template_version: "2" }),
       });
       const data = (await res.json()) as { data?: { placeholders?: ScanPlaceholder[] } & Record<string, unknown> };
       if (res.ok && data.data?.placeholders) {
@@ -407,14 +407,14 @@ async function seedKangcaiTemplate() {
   }
 
   const kangcaiCapability = {
-    template_id: "kangcai-patient-v1",
-    template_version: "1.0.0",
+    template_id: "kangcai-v2",
+    template_version: "2.0.0",
     accepts: {
       profile_id: "jiangsu-kangcai-patient-questionnaire",
-      profile_version_range: ">=1.0.0,<2.0.0",
-      content_schema: "jiangsu-kangcai-content-v1",
+      profile_version_range: ">=2.0.0,<3.0.0",
+      content_schema: "jiangsu-kangcai-content-v2",
     },
-    renderer_id: "kangcai-docx-v1",
+    renderer_id: "kangcai-docx-v2",
     required_fields: [
       "overview", "background", "objectives", "dimensions",
       "dimensions.questions.table", "dimensions.questions.insights",
@@ -462,7 +462,7 @@ async function seedKangcaiTemplate() {
     update: {
       fileUrl: `file://${targetPath}`,
       manifest: (scanManifest ?? {
-        template_id: "kangcai-v1",
+        template_id: "kangcai-v2",
         template_type: "kangcai-patient-questionnaire",
         source: "builtin",
       }) as never,
@@ -472,9 +472,9 @@ async function seedKangcaiTemplate() {
         placeholders: scannedPlaceholders,
       } as never,
       profileId: "jiangsu-kangcai-patient-questionnaire",
-      profileVersion: "1.0.0",
-      contentSchema: "jiangsu-kangcai-content-v1",
-      rendererId: "kangcai-docx-v1",
+      profileVersion: "2.0.0",
+      contentSchema: "jiangsu-kangcai-content-v2",
+      rendererId: "kangcai-docx-v2",
       capability: kangcaiCapability as never,
     },
     create: {
@@ -486,7 +486,7 @@ async function seedKangcaiTemplate() {
       preflightStatus: "passed",
       publishedAt: new Date(),
       manifest: (scanManifest ?? {
-        template_id: "kangcai-v1",
+        template_id: "kangcai-v2",
         template_type: "kangcai-patient-questionnaire",
         source: "builtin",
       }) as never,
@@ -496,9 +496,9 @@ async function seedKangcaiTemplate() {
         placeholders: scannedPlaceholders,
       } as never,
       profileId: "jiangsu-kangcai-patient-questionnaire",
-      profileVersion: "1.0.0",
-      contentSchema: "jiangsu-kangcai-content-v1",
-      rendererId: "kangcai-docx-v1",
+      profileVersion: "2.0.0",
+      contentSchema: "jiangsu-kangcai-content-v2",
+      rendererId: "kangcai-docx-v2",
       capability: kangcaiCapability as never,
     },
   });
@@ -580,14 +580,14 @@ async function backfillMissingCapabilities() {
   };
 
   const kangcaiCapability = {
-    template_id: "kangcai-patient-v1",
-    template_version: "1.0.0",
+    template_id: "kangcai-v2",
+    template_version: "2.0.0",
     accepts: {
       profile_id: "jiangsu-kangcai-patient-questionnaire",
-      profile_version_range: ">=1.0.0,<2.0.0",
-      content_schema: "jiangsu-kangcai-content-v1",
+      profile_version_range: ">=2.0.0,<3.0.0",
+      content_schema: "jiangsu-kangcai-content-v2",
     },
-    renderer_id: "kangcai-docx-v1",
+    renderer_id: "kangcai-docx-v2",
     required_fields: [
       "overview", "background", "objectives", "dimensions",
       "dimensions.questions.table", "dimensions.questions.insights",
@@ -617,13 +617,13 @@ async function backfillMissingCapabilities() {
   for (const v of versions) {
     const isKangcai =
       v.fileUrl.toLowerCase().includes("kangcai") ||
-      (v.manifest as Record<string, unknown> | null)?.template_id === "kangcai-v1";
+      (v.manifest as Record<string, unknown> | null)?.template_id === "kangcai-v2";
     const cap = isKangcai ? kangcaiCapability : fixJlkCapability;
     await prisma.templateVersion.update({
       where: { id: v.id },
       data: {
         profileId: cap.accepts.profile_id,
-        profileVersion: "1.0.0",
+        profileVersion: cap.accepts.profile_version_range.includes("2.0.0") ? "2.0.0" : "1.0.0",
         contentSchema: cap.accepts.content_schema,
         rendererId: cap.renderer_id,
         capability: cap as never,
