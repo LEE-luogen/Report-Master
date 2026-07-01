@@ -318,6 +318,32 @@ class PreflightWithNumberedQuestionsTests(unittest.TestCase):
         r = run_preflight(content, quest, theme)
         self.assertTrue(r["passed"], r["errors"])
 
+    def test_build_envelope_with_numbered_questions(self):
+        """E2E: prefix each question with its number, call build_envelope(),
+        and verify all bindings record prefix_stripped=True."""
+        from jskc_runtime import build_envelope as be
+        content = json.loads((FIX / "master-content.json").read_text(encoding="utf-8"))
+        theme_name = content["meta"]["theme"]
+        quest = parse_sheet(FIX / "master-questionnaire.xlsx")
+        # Prefix every question with its number (e.g. "1.您服用...")
+        for q in quest["questions"]:
+            q["text"] = f'{q["number"]}.{q["text"]}'
+        envelope = be(
+            questionnaire=quest,
+            report_content=content,
+            theme_name=theme_name,
+        )
+        # Verify envelope built successfully
+        self.assertIn("quality", envelope)
+        # Verify all bindings have prefix_stripped=True
+        binding = envelope["quality"].get("binding", {})
+        for b in binding.get("bindings", []):
+            self.assertTrue(
+                b.get("prefix_stripped"),
+                f"binding {b['theme_ref']} should have prefix_stripped=True",
+            )
+        self.assertEqual(binding.get("binding_count", 0), len(binding.get("bindings", [])))
+
 
 # ---------------------------------------------------------------------------
 class PreflightTests(unittest.TestCase):
