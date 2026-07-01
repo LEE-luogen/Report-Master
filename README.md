@@ -50,3 +50,15 @@ Web (Next.js 编排) ── BullMQ ── Worker
 7. 所有 schema 版本化，破坏性变更升版本。
 
 完整规则见 `/Users/lee/本地/Obsidian Vault/个人学习/报告大师规范.md`。
+# 本地开发环境
+
+从仓库根目录使用以下唯一入口：
+
+```bash
+./scripts/dev-up.sh       # 校验代码来源、迁移数据库并启动全部服务
+./scripts/dev-status.sh   # 显示分支、HEAD、运行时路径、PID 和健康状态
+./scripts/dev-down.sh     # 只停止属于当前仓库的进程
+```
+
+`./scripts/dev-up.sh --check` 只执行启动前检查，不重启服务。旧的
+`start-dev.sh` 和 `restart-dev.sh` 已改为上述入口的兼容包装，不再维护独立启动逻辑。
