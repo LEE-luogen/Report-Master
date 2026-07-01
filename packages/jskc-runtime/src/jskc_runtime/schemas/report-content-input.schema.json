@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://baoda-shi.example.com/schemas/jiangsu-kangcai/report-content-input.schema.json",
   "title": "江苏康彩 AI 草稿输入 Schema v2",
-  "description": "约束 AI 生成的 report_content.json 解释性字段。AI 不得提供维度、题号、题干、选项、人数或百分比；这些只来自主题库与问卷。",
+  "description": "约束 AI 生成的 report_content.json 解释性字段。AI 不得提供维度、题号、题干、选项、人数或百分比；这些只来自主题库与问卷。Schema 只守卫结构可消费性；质量问题由 runtime preflight 按警告处理。",
   "type": "object",
   "additionalProperties": false,
   "required": ["meta", "overview", "background", "objectives", "question_analysis", "summary"],
@@ -30,33 +30,26 @@
     },
     "overview": {
       "type": "string",
-      "minLength": 120,
-      "maxLength": 300
+      "minLength": 1
     },
     "background": {
       "type": "array",
-      "minItems": 2,
-      "maxItems": 2,
+      "minItems": 1,
       "items": {
         "type": "string",
-        "minLength": 100,
-        "maxLength": 320
+        "minLength": 1
       }
     },
     "objectives": {
       "type": "array",
-      "minItems": 3,
-      "maxItems": 5,
+      "minItems": 1,
       "items": {
         "type": "string",
-        "minLength": 20,
-        "maxLength": 140
+        "minLength": 1
       }
     },
     "question_analysis": {
       "type": "object",
-      "minProperties": 10,
-      "maxProperties": 14,
       "patternProperties": {
         "^q\\d{2}$": {
           "type": "object",
@@ -65,28 +58,23 @@
           "properties": {
             "intro": {
               "type": "string",
-              "minLength": 40,
-              "maxLength": 160
+              "minLength": 1
             },
             "category_labels": {
               "type": "array",
-              "minItems": 2,
-              "maxItems": 10,
+              "minItems": 1,
               "uniqueItems": true,
               "items": {
                 "type": "string",
-                "minLength": 2,
-                "maxLength": 12
+                "minLength": 1
               }
             },
             "insights": {
               "type": "array",
-              "minItems": 3,
-              "maxItems": 4,
+              "minItems": 1,
               "items": {
                 "type": "string",
-                "minLength": 50,
-                "maxLength": 220
+                "minLength": 1
               }
             }
           }
@@ -101,13 +89,11 @@
       "properties": {
         "overall": {
           "type": "string",
-          "minLength": 80,
-          "maxLength": 300
+          "minLength": 1
         },
         "strengths": {
           "type": "array",
-          "minItems": 3,
-          "maxItems": 5,
+          "minItems": 1,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -120,8 +106,7 @@
         },
         "gaps": {
           "type": "array",
-          "minItems": 2,
-          "maxItems": 4,
+          "minItems": 1,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -134,8 +119,7 @@
         },
         "recommendations": {
           "type": "array",
-          "minItems": 3,
-          "maxItems": 5,
+          "minItems": 1,
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -145,7 +129,6 @@
               "actions": {
                 "type": "array",
                 "minItems": 1,
-                "maxItems": 3,
                 "items": { "type": "string", "minLength": 1 }
               }
             }
@@ -153,8 +136,7 @@
         },
         "outlook": {
           "type": "array",
-          "minItems": 3,
-          "maxItems": 4,
+          "minItems": 1,
           "items": {
             "type": "object",
             "additionalProperties": false,

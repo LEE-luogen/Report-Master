@@ -189,11 +189,75 @@ class InputSchemaValidationTests(unittest.TestCase):
         errs = validate_report_content_input(data)
         self.assertTrue(any("unknown_field" in e["message"] for e in errs))
 
-    def test_short_overview_rejected(self):
+    # --- Schema only guards structure after warning-first refactor ---
+    # Quality thresholds (length, count) are advisory now; the input schema
+    # only rejects missing fields, wrong types, empty content, and
+    # structural violations.
+
+    def test_short_overview_passes_schema(self):
+        """Quality length is advisory; short overview no longer blocks."""
         data = copy.deepcopy(self.input_only)
         data["overview"] = "短文。"
         errs = validate_report_content_input(data)
-        self.assertTrue(any("overview" in e["path"] for e in errs))
+        self.assertEqual(errs, [], f"unexpected errors: {errs}")
+
+    def test_structure_single_item_each_passes_schema(self):
+        """Schema must pass when each section has at least one item."""
+        data = copy.deepcopy(self.input_only)
+        data["background"] = ["短文背景。"]
+        data["objectives"] = ["一个目标。"]
+        for ref in data["question_analysis"]:
+            data["question_analysis"][ref]["intro"] = "简介。"
+            data["question_analysis"][ref]["insights"] = ["一条分析点。"]
+            data["question_analysis"][ref]["category_labels"] = ["标签A"]
+        data["summary"]["strengths"] = [{"title": "优势", "body": "内容"}]
+        data["summary"]["gaps"] = [{"title": "不足", "body": "内容"}]
+        data["summary"]["recommendations"] = [{"title": "建议", "actions": ["措施"]}]
+        data["summary"]["outlook"] = [{"title": "展望", "body": "内容"}]
+        errs = validate_report_content_input(data)
+        self.assertEqual(errs, [], f"unexpected errors: {errs}")
+
+    def test_missing_chapter_rejected(self):
+        for section in ("overview", "background", "objectives", "question_analysis", "summary"):
+            data = copy.deepcopy(self.input_only)
+            del data[section]
+            errs = validate_report_content_input(data)
+            self.assertTrue(
+                any(section in e.get("message", "") for e in errs),
+                f"{section}: expected error mentioning '{section}', got {errs}",
+            )
+
+    def test_wrong_type_rejected(self):
+        data = copy.deepcopy(self.input_only)
+        data["overview"] = 12345  # should be string
+        errs = validate_report_content_input(data)
+        self.assertTrue(any("overview" in e.get("path", "") for e in errs))
+
+    def test_empty_string_rejected(self):
+        data = copy.deepcopy(self.input_only)
+        data["overview"] = ""
+        errs = validate_report_content_input(data)
+        self.assertTrue(any("overview" in e.get("path", "") for e in errs))
+
+    def test_empty_array_rejected(self):
+        data = copy.deepcopy(self.input_only)
+        data["background"] = []
+        errs = validate_report_content_input(data)
+        self.assertTrue(any("background" in e.get("path", "") for e in errs))
+
+    def test_empty_question_analysis_passes_schema(self):
+        """Schema allows empty question_analysis object; preflight binding catches missing questions."""
+        data = copy.deepcopy(self.input_only)
+        data["question_analysis"] = {}
+        errs = validate_report_content_input(data)
+        self.assertEqual(errs, [], f"unexpected errors: {errs}")
+
+    def test_missing_question_inner_field_rejected(self):
+        data = copy.deepcopy(self.input_only)
+        ref = next(iter(data["question_analysis"]))
+        del data["question_analysis"][ref]["intro"]
+        errs = validate_report_content_input(data)
+        self.assertTrue(any("intro" in e.get("message", "") for e in errs))
 
     def test_non_qNN_key_rejected(self):
         data = copy.deepcopy(self.input_only)
@@ -202,14 +266,15 @@ class InputSchemaValidationTests(unittest.TestCase):
         errs = validate_report_content_input(data)
         self.assertTrue(any("question_analysis" in e["path"] for e in errs))
 
-    def test_category_label_too_long_rejected(self):
+    def test_long_category_label_passes_schema(self):
+        """Quality length is advisory; long labels no longer blocked by schema."""
         data = copy.deepcopy(self.input_only)
         ref = next(iter(data["question_analysis"]))
         labels = list(data["question_analysis"][ref]["category_labels"])
         labels[0] = "标签过长" * 5  # > 12 chars
         data["question_analysis"][ref]["category_labels"] = labels
         errs = validate_report_content_input(data)
-        self.assertTrue(any("category_labels" in e["path"] for e in errs))
+        self.assertEqual(errs, [], f"unexpected errors: {errs}")
 
     def test_duplicate_category_labels_rejected(self):
         data = copy.deepcopy(self.input_only)
