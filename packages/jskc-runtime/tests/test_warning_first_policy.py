@@ -155,6 +155,28 @@ def test_warning_content_builds_envelope():
         assert "message" in w
 
 
+def test_duplicate_category_labels_warn_but_do_not_block():
+    """Duplicate labels are editable quality issues, not render blockers."""
+    content = json.loads((FIX / "master-content.json").read_text(encoding="utf-8"))
+    quest = parse_sheet(FIX / "master-questionnaire.xlsx")
+    first_ref = next(iter(content["question_analysis"]))
+    labels = content["question_analysis"][first_ref]["category_labels"]
+    labels[1] = labels[0]
+
+    envelope = build_envelope(
+        questionnaire=quest,
+        report_content=content,
+        theme_name=content["meta"]["theme"],
+    )
+
+    assert envelope["quality"]["status"] == "review_required"
+    assert any(
+        warning["code"] == CATEGORY_LABEL_REVIEW
+        and "必须唯一" in warning["expected"]
+        for warning in envelope["quality"]["warnings"]
+    )
+
+
 def test_warning_content_renders_docx():
     """Quality-short content → envelope builds → render_validated produces valid DOCX."""
     content = json.loads((FIX / "master-content.json").read_text(encoding="utf-8"))

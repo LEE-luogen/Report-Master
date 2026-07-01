@@ -43,12 +43,18 @@ def _format_errors(errors) -> list[dict]:
     out: list[dict] = []
     for err in sorted(errors, key=lambda e: list(e.absolute_path)):
         path = list(err.absolute_path)
-        out.append({
+        entry: dict = {
             "path": "/".join(str(p) for p in path) or "$",
             "message": err.message,
             "validator": err.validator,
             "schema_path": "/".join(str(p) for p in err.absolute_schema_path),
-        })
+        }
+        # Include validator_value when available (e.g. minLength → 40)
+        try:
+            entry["validator_value"] = err.validator_value
+        except AttributeError:
+            pass
+        out.append(entry)
     return out
 
 

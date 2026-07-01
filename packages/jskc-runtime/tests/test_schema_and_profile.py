@@ -276,7 +276,7 @@ class InputSchemaValidationTests(unittest.TestCase):
         errs = validate_report_content_input(data)
         self.assertEqual(errs, [], f"unexpected errors: {errs}")
 
-    def test_duplicate_category_labels_rejected(self):
+    def test_duplicate_category_labels_are_quality_not_schema(self):
         data = copy.deepcopy(self.input_only)
         ref = next(iter(data["question_analysis"]))
         labels = list(data["question_analysis"][ref]["category_labels"])
@@ -284,7 +284,7 @@ class InputSchemaValidationTests(unittest.TestCase):
             labels[1] = labels[0]
             data["question_analysis"][ref]["category_labels"] = labels
             errs = validate_report_content_input(data)
-            self.assertTrue(any("uniqueItems" in e["validator"] for e in errs))
+            self.assertEqual(errs, [])
 
 
 @unittest.skipUnless(MONOREPO_AVAILABLE, _REASON)

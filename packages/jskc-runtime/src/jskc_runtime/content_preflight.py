@@ -5,7 +5,7 @@ After the warning-first refactor:
 
   * **Errors (blockers):** structural issues, binding failures, meta
     conflicts, numeric self-consistency, factual citation errors,
-    duplicate category labels, missing chapters/questions.
+    missing chapters/questions.
   * **Warnings (advisory):** content length, item count, label quality,
     quantification coverage, repeated filler, banned medical wording.
 
@@ -488,9 +488,10 @@ def run_preflight(content: dict, questionnaire: dict, theme: dict) -> dict:
                         code=CATEGORY_LABEL_REVIEW,
                     ))
                 if lab in seen:
-                    errs.append(_err(
+                    warns.append(_warn(
                         f"question_analysis.{ref}.category_labels[{j}]", lab,
-                        "分类标签必须唯一", "重命名重复标签",
+                        "分类标签必须唯一", "人工重命名重复标签",
+                        code=CATEGORY_LABEL_REVIEW,
                     ))
                 seen.add(lab)
 

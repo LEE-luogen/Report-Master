@@ -500,7 +500,6 @@ def _build_repair_prompt(
         "修复后只能输出 JSON 对象，不能输出 Markdown 或说明。\n"
         "每次调用必须返回完整 Schema JSON，不能只返回补丁或局部字段；禁止顶层 insights、顶层 intro。\n"
         "必须保持以下准确类型：background/objectives/insights 是字符串数组；summary.strengths/gaps/recommendations/outlook 是对象数组。\n"
-        "必须满足 Schema 最少数量：strengths 至少3项，gaps 至少2项，recommendations 至少3项，outlook 至少3项。\n"
         "如果原始 JSON 把 background 写成单个字符串，必须拆分为数组；如果 summary 四类字段是字符串，必须改写成对象数组并补足 title/body 或 title/actions。\n\n"
         "正确 JSON 骨架如下（只复制结构，不复制示例文案）：\n"
         f"{skeleton}\n\n"

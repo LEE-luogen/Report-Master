@@ -27,8 +27,9 @@ def _validate_category_labels(qref: str, labels: list, expected: int) -> list[st
     """Strict guard: returns the validated label list or raises.
 
     Mirrors the constraint enforced by :func:`content_preflight.run_preflight`:
-    labels must be a list of length ``expected`` containing non-empty,
-    unique strings of 2–12 characters.
+    labels must be a list of length ``expected`` containing non-empty
+    strings. Length and duplicate-label quality findings are reported by
+    preflight as non-blocking warnings.
     """
     if not isinstance(labels, list) or len(labels) != expected:
         raise PayloadIntegrityError(
@@ -36,7 +37,6 @@ def _validate_category_labels(qref: str, labels: list, expected: int) -> list[st
             f"got {len(labels) if isinstance(labels, list) else labels!r}",
             location=f"question_analysis.{qref}.category_labels",
         )
-    seen = set()
     out: list[str] = []
     for j, lab in enumerate(labels):
         s = (str(lab) if lab is not None else "").strip()
@@ -45,12 +45,6 @@ def _validate_category_labels(qref: str, labels: list, expected: int) -> list[st
                 f"build_payload: question {qref} category_labels[{j}] is empty",
                 location=f"question_analysis.{qref}.category_labels[{j}]",
             )
-        if s in seen:
-            raise PayloadIntegrityError(
-                f"build_payload: question {qref} category_labels[{j}] duplicates earlier label '{s}'",
-                location=f"question_analysis.{qref}.category_labels[{j}]",
-            )
-        seen.add(s)
         out.append(s)
     return out
 

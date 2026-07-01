@@ -63,7 +63,6 @@
             "category_labels": {
               "type": "array",
               "minItems": 1,
-              "uniqueItems": true,
               "items": {
                 "type": "string",
                 "minLength": 1
