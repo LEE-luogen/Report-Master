@@ -3,10 +3,21 @@
 These tests assert that ``QUALITY_RANGES`` contains the exact suggestion
 ranges defined in the warning-first delivery plan. The policy module must
 be the single source of truth — no other module may duplicate these ranges.
+
+Also includes E2E proof that quality warnings do not block envelope build
+or DOCX rendering.
 """
 
+import copy
+import json
+import tempfile
 from pathlib import Path
 
+import pytest
+
+from jskc_runtime import build_envelope, render_validated
+from jskc_runtime.questionnaire import parse_sheet
+from jskc_runtime.theme_library import find_theme, load_library
 from jskc_runtime.quality_policy import (
     CONTENT_COUNT_REVIEW,
     CONTENT_LENGTH_REVIEW,
@@ -15,6 +26,9 @@ from jskc_runtime.quality_policy import (
     WORDING_REVIEW,
     QUALITY_RANGES,
 )
+
+FIX = Path(__file__).resolve().parent / "fixtures"
+LIB = load_library()
 
 
 def test_warning_codes_are_stable():
@@ -87,3 +101,119 @@ def test_policy_no_business_hardcode():
            if getattr(mod, "__file__", None) else "")
     for token in ("kangcai", "康彩", "jiangsu", "江苏", "厄贝沙坦", "irbesartan"):
         assert token not in src.lower()
+
+
+# ---------------------------------------------------------------------------
+# E2E: quality warnings → review_required → still renders DOCX
+# ---------------------------------------------------------------------------
+
+def _make_thin_content(base_content: dict) -> dict:
+    """Return a structurally valid but quality-short copy of the content."""
+    c = copy.deepcopy(base_content)
+    meta = c["meta"]
+    region = meta.get("region", "江苏")
+    vc = meta.get("valid_count", 100)
+    # Must mention region and valid_count (structural requirement), but keep short
+    c["overview"] = f"本报告基于{region}地区{vc}名患者。"
+    c["background"] = ["简短背景介绍。" for _ in c["background"]]
+    c["objectives"] = ["目标" for _ in c["objectives"]]
+    for ref in c["question_analysis"]:
+        qa = c["question_analysis"][ref]
+        qa["intro"] = "简介。"
+        # Keep category_labels count matching original (matches binding)
+        qa["insights"] = ["分析内容。" for _ in qa["insights"]]
+    c["summary"]["overall"] = "总体评价。"
+    # Keep summary item counts matching original (at least 1 each)
+    return c
+
+
+def test_warning_content_builds_envelope():
+    """Structurally valid but quality-short content → envelope built, review_required."""
+    content = json.loads((FIX / "master-content.json").read_text(encoding="utf-8"))
+    quest = parse_sheet(FIX / "master-questionnaire.xlsx")
+    theme = find_theme(LIB, content["meta"]["theme"])
+
+    thin = _make_thin_content(content)
+    envelope = build_envelope(
+        questionnaire=quest,
+        report_content=thin,
+        theme_name=content["meta"]["theme"],
+    )
+
+    quality = envelope["quality"]
+    assert quality["status"] == "review_required", f"expected review_required, got {quality['status']}"
+    assert len(quality["warnings"]) > 0, "should have at least one warning"
+
+    # Every warning must have required fields
+    for w in quality["warnings"]:
+        assert "code" in w, f"warning missing code: {w}"
+        assert w.get("severity") == "review_required", f"bad severity: {w}"
+        assert "location" in w, f"warning missing location: {w}"
+        assert "actual" in w
+        assert "expected" in w
+        assert "fix" in w
+        assert "message" in w
+
+
+def test_warning_content_renders_docx():
+    """Quality-short content → envelope builds → render_validated produces valid DOCX."""
+    content = json.loads((FIX / "master-content.json").read_text(encoding="utf-8"))
+    quest = parse_sheet(FIX / "master-questionnaire.xlsx")
+
+    thin = _make_thin_content(content)
+    envelope = build_envelope(
+        questionnaire=quest,
+        report_content=thin,
+        theme_name=content["meta"]["theme"],
+    )
+    assert envelope["quality"]["status"] == "review_required"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "warning-test.docx"
+        validation = render_validated(envelope=envelope, output_path=out)
+
+        assert validation["passed"], f"render validation failed: {validation.get('errors', [])}"
+        assert out.exists(), "DOCX file should exist after render_validated"
+
+        # Parse DOCX and verify 4 chapters exist
+        from zipfile import ZipFile
+        with ZipFile(out) as z:
+            assert "word/document.xml" in z.namelist()
+            doc_xml = z.read("word/document.xml").decode("utf-8")
+            assert "报告概述" in doc_xml
+            assert "调研基本信息" in doc_xml
+            assert "样本统计与关键分析" in doc_xml
+            assert "总结" in doc_xml
+
+
+def test_blocker_content_still_rejected():
+    """Structural errors (missing question) must still block envelope build."""
+    from jskc_runtime.errors import ContentPreflightError
+    content = json.loads((FIX / "master-content.json").read_text(encoding="utf-8"))
+    quest = parse_sheet(FIX / "master-questionnaire.xlsx")
+
+    # Remove a required question → binding failure
+    del content["question_analysis"]["q01"]
+    with pytest.raises(ContentPreflightError):
+        build_envelope(
+            questionnaire=quest,
+            report_content=content,
+            theme_name=content["meta"]["theme"],
+        )
+
+
+def test_fact_error_still_rejected():
+    """Fake percentage in insights must still block envelope build."""
+    from jskc_runtime.errors import ContentPreflightError
+    content = json.loads((FIX / "master-content.json").read_text(encoding="utf-8"))
+    quest = parse_sheet(FIX / "master-questionnaire.xlsx")
+
+    # Inject a fake percentage that definitely doesn't match any real option
+    ref = list(content["question_analysis"].keys())[0]
+    content["question_analysis"][ref]["insights"][0] = "根据调查，88.88%的患者表示满意。"
+    with pytest.raises(ContentPreflightError):
+        build_envelope(
+            questionnaire=quest,
+            report_content=content,
+            theme_name=content["meta"]["theme"],
+        )
