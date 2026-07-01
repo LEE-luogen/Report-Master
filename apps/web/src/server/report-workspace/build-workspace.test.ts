@@ -30,13 +30,41 @@ const KANGCAI_SELECTOR = {
 };
 
 const JSON_DRAFT = JSON.stringify({
-  meta: { theme: "厄贝沙坦满意度调研" },
+  meta: {
+    theme: "厄贝沙坦满意度调研",
+    product: "厄贝沙坦氢氯噻嗪片",
+    region: "北京",
+    survey_period: "2025年1月-2025年3月",
+    valid_count: 100,
+    service_provider: "江苏康彩生物科技有限公司",
+  },
+  overview: "概述草稿。",
+  background: ["背景草稿一", "背景草稿二"],
+  objectives: ["目标草稿一", "目标草稿二", "目标草稿三"],
+  question_analysis: {
+    q01: {
+      intro: "题目草稿。",
+      category_labels: ["清晰", "一般"],
+      insights: ["洞察一", "洞察二", "洞察三"],
+    },
+  },
+  summary: {
+    overall: "总体草稿。",
+    strengths: [{ title: "优势", body: "优势正文" }],
+    gaps: [{ title: "不足", body: "不足正文" }],
+    recommendations: [{ title: "建议", actions: ["行动一"] }],
+    outlook: [{ title: "展望", body: "展望正文" }],
+  },
+});
+
+const INVALID_JSON_DRAFT = JSON.stringify({
+  intro: "顶层错误字段",
   overview: "概述草稿。",
   background: ["背景草稿一"],
   question_analysis: {
-    q01: { intro: "题目草稿。", insights: ["洞察一", "洞察二"] },
+    q01: { insights: ["洞察一"] },
   },
-  summary: { overall: "总体草稿。" },
+  summary: { strengths: "错误字符串" },
 });
 
 function makeJob(overrides: Partial<Parameters<typeof buildReportWorkspace>[0]> = {}) {
@@ -235,9 +263,17 @@ describe("buildReportWorkspace: kangcai v2 JSON draft + envelope", () => {
     assert.ok(ws.preview.blocks.length > 0, "JSON draft must produce blocks");
     assert.ok(["draft", "partial"].includes(ws.preview.mode));
     assert.ok(ws.preview.blocks.some((b) => b.id.startsWith("question-")));
+    const topLevel = ws.preview.outline
+      .filter((item) => item.level === 2)
+      .map((item) => item.text);
+    assert.deepEqual(topLevel, ["报告概述", "调研基本信息", "样本统计与关键分析", "总结"]);
+    const topLevelAll = topLevel as string[];
+    for (const forbidden of ["概述", "项目背景", "调研目标", "问卷结果分析", "调研结果"]) {
+      assert.ok(!topLevelAll.includes(forbidden), forbidden);
+    }
   });
 
-  it("failed job keeps partial JSON draft preview", async () => {
+  it("failed job keeps partial JSON draft preview when the snapshot is validated", async () => {
     const ws = await buildReportWorkspace(
       makeJob({
         ...KANGCAI_SELECTOR,
@@ -261,6 +297,23 @@ describe("buildReportWorkspace: kangcai v2 JSON draft + envelope", () => {
     );
     assert.equal(ws.preview.mode, "partial");
     assert.ok(ws.preview.blocks.length > 0);
+  });
+
+  it("failed job with schema-invalid JSON draft degrades instead of building outline", async () => {
+    const ws = await buildReportWorkspace(
+      makeJob({
+        ...KANGCAI_SELECTOR,
+        status: "content_failed",
+        errorCode: "CONTENT_GENERATION_FAILED",
+        errorMessage: "schema validation failed",
+        failedAt: new Date(),
+        draftFormat: "json",
+        draftContentUrl: writeArtifact("invalid-draft.json", INVALID_JSON_DRAFT),
+        events: [],
+      }),
+    );
+    assert.equal(ws.preview.mode, "degraded");
+    assert.equal(ws.preview.outline.length, 0);
   });
 
   it("malformed JSON draft yields a diagnosable degraded preview (never silent empty)", async () => {
@@ -292,6 +345,10 @@ describe("buildReportWorkspace: kangcai v2 JSON draft + envelope", () => {
     );
     assert.equal(ws.preview.mode, "final");
     assert.ok(ws.preview.blocks.length > 0);
+    const topLevel = ws.preview.outline
+      .filter((item) => item.level === 2)
+      .map((item) => item.text);
+    assert.deepEqual(topLevel, ["报告概述", "调研基本信息", "样本统计与关键分析", "总结"]);
     assert.ok(ws.preview.outline.length > 0);
     // 维度章节、问题标题、数据表
     assert.ok(ws.preview.blocks.some((b) => b.id.startsWith("question-")));

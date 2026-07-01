@@ -1,14 +1,40 @@
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { DraftSnapshotter, streamReportContentMarkdown, streamDraft } from "./stream";
+import {
+  DraftSnapshotter,
+  saveDraftContent,
+  streamReportContentMarkdown,
+  streamDraft,
+} from "./stream";
+
+describe("saveDraftContent", () => {
+  it("saves invalid JSON snapshots as diagnostic artifacts", async () => {
+    const root = await mkdtemp(join(tmpdir(), "kangcai-draft-"));
+    process.env.STORAGE_ROOT = root;
+    const url = await saveDraftContent("job1", '{"intro":"bad"}', "json", false);
+    assert.ok(url.includes("/diagnostics/report_content.unvalidated.json.txt"));
+    const content = await readFile(url.slice("file://".length), "utf-8");
+    assert.equal(content, '{"intro":"bad"}');
+  });
+
+  it("saves validated JSON snapshots as content draft artifacts", async () => {
+    const root = await mkdtemp(join(tmpdir(), "kangcai-draft-"));
+    process.env.STORAGE_ROOT = root;
+    const url = await saveDraftContent("job1", '{"meta":{}}', "json", true);
+    assert.ok(url.includes("/content/report_content.draft.json"));
+  });
+});
 
 describe("DraftSnapshotter", () => {
   it("flushes after exceeding the byte threshold", async () => {
     const saved: Array<{ length: number; ts: number }> = [];
     const snap = new DraftSnapshotter({
       jobId: "j1",
-      flushIntervalMs: 1_000_000, // huge — only byte threshold can fire
+      flushIntervalMs: 1_000_000,
       flushThresholdBytes: 16,
       persist: async (_jobId, content) => {
         saved.push({ length: content.length, ts: Date.now() });
@@ -17,7 +43,7 @@ describe("DraftSnapshotter", () => {
     });
     await snap.append("hello world ");
     assert.equal(saved.length, 0);
-    await snap.append("once more text"); // > 16 bytes new
+    await snap.append("once more text");
     assert.equal(saved.length, 1);
     assert.equal(saved[0].length, "hello world once more text".length);
     assert.equal(snap.length, "hello world once more text".length);
@@ -117,7 +143,7 @@ describe("streamReportContentMarkdown NDJSON parser", () => {
     globalThis.fetch = async () => buildResponse(lines);
     try {
       await assert.rejects(async () => {
-        for await (const _ev of streamReportContentMarkdown("http://x", {
+        for await (const {} of streamReportContentMarkdown("http://x", {
           questionnaire: {},
           product: "x",
           region: "x",
@@ -169,9 +195,7 @@ describe("streamDraft generic NDJSON parser (format discriminator)", () => {
       const completed = events.find((e) => e.type === "completed");
       const delta = events.find((e) => e.type === "delta");
       assert.ok(delta);
-      if (delta?.type === "delta") {
-        assert.equal(delta.format, "markdown");
-      }
+      if (delta?.type === "delta") assert.equal(delta.format, "markdown");
       assert.ok(completed);
       if (completed?.type === "completed") {
         assert.equal(completed.format, "markdown");
@@ -204,15 +228,40 @@ describe("streamDraft generic NDJSON parser (format discriminator)", () => {
       const completed = events.find((e) => e.type === "completed");
       const delta = events.find((e) => e.type === "delta");
       assert.ok(delta);
-      if (delta?.type === "delta") {
-        assert.equal(delta.format, "json");
-      }
+      if (delta?.type === "delta") assert.equal(delta.format, "json");
       assert.ok(completed);
       if (completed?.type === "completed") {
         assert.equal(completed.format, "json");
-        // object is JSON-stringified by the parser so the worker can persist .json
         assert.deepEqual(JSON.parse(completed.content), obj);
       }
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("treats unvalidated JSON chunks as diagnostics, not formal deltas", async () => {
+    const lines = [
+      JSON.stringify({ type: "content.unvalidated_delta", format: "json", offset: 0, text: '{"intro":"bad"}' }) + "\n",
+      JSON.stringify({ type: "content.diagnostic", format: "json", payload: { attempt: 1 } }) + "\n",
+      JSON.stringify({ type: "content.completed", format: "json", content: { meta: { theme: "t" } }, length: 0 }) + "\n",
+    ];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async () => buildResponse(lines);
+    try {
+      const events = [];
+      for await (const ev of streamDraft("http://x", {
+        questionnaire: {},
+        profile_id: "any-json-profile",
+        product: "x",
+        region: "x",
+        survey_period: "x",
+      })) {
+        events.push(ev);
+      }
+      assert.equal(events[0].type, "diagnostic");
+      assert.equal(events[1].type, "diagnostic");
+      assert.equal(events[2].type, "completed");
+      assert.equal(events.some((e) => e.type === "delta"), false);
     } finally {
       globalThis.fetch = realFetch;
     }

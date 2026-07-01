@@ -216,7 +216,9 @@ async function buildDraftPreviewFromArtifacts(
     const built = builder?.draftFromJson(parsed, mode) ?? null;
     if (built) return built;
     return degradedPreview(
-      mode === "partial"
+      draftFormat === "json"
+        ? "JSON 草稿未通过结构契约校验，不能生成正式报告大纲；请查看诊断信息或重新生成"
+        : mode === "partial"
         ? "已收到部分 JSON 草稿，但结构尚不足以渲染预览"
         : "草稿生成中，JSON 结构尚不足以渲染预览",
     );

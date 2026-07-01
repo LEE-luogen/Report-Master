@@ -2,7 +2,7 @@ import "dotenv/config";
 import { Worker, Job } from "bullmq";
 import { PrismaClient, ReportJobStatus, ReportJobEventLevel } from "@prisma/client";
 import { readFile, mkdir, writeFile } from "fs/promises";
-import { join, dirname } from "path";
+import { join } from "path";
 
 import {
   ContentStreamError,
@@ -21,7 +21,7 @@ function requireEnv(key: string): string {
 }
 
 const REDIS_URL = requireEnv("REDIS_URL");
-const DATABASE_URL = requireEnv("DATABASE_URL");
+requireEnv("DATABASE_URL");
 const CONTENT_SERVICE_URL = requireEnv("CONTENT_SERVICE_URL");
 const TEMPLATE_SERVICE_URL = requireEnv("TEMPLATE_SERVICE_URL");
 const STORAGE_ROOT = requireEnv("STORAGE_ROOT");
@@ -569,6 +569,7 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
     throw new ContentServiceError("PROFILE_NOT_CONFIGURED", message);
   }
 
+  let draftFormat: "markdown" | "json" | string = "markdown";
   try {
     await updateJobStatus(reportJobId, "generating_content");
     const draftPhase = "generate_draft";
@@ -593,7 +594,6 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
     const genStart = Date.now();
 
     // Step 2a: 生成草稿（通用草稿接口；format 由服务端 profile 决定）。
-    let draftFormat: "markdown" | "json" | string = "markdown";
     let draftText = "";
     let jsonDraftObj: unknown = null;
 
@@ -642,9 +642,7 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
         });
         for await (const event of stream) {
           if (event.type === "delta") {
-            // The generic endpoint supplies format on every delta. Update it
-            // before snapshotting/emitting so JSON is never persisted or
-            // rendered as markdown while the stream is still in progress.
+            // The generic endpoint supplies format on every validated delta.
             draftFormat = event.format ?? draftFormat;
             await draftSnap.append(event.text);
             await liveEmitter.emit("content.delta", {
@@ -653,6 +651,14 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
               format: draftFormat,
             });
             await persistDraftUrl();
+          } else if (event.type === "diagnostic") {
+            draftFormat = event.format ?? draftFormat;
+            await liveEmitter.emit("content.diagnostic", {
+              format: draftFormat,
+              text: event.text,
+              offset: event.offset,
+              payload: event.payload,
+            });
           } else if (event.type === "completed") {
             draftFormat = event.format ?? "markdown";
             draftText = event.content;
@@ -699,19 +705,27 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
       );
     }
 
-    // 保存草稿 artifact（扩展名跟随 format）。
+    // 保存已验证草稿 artifact（扩展名跟随 format）。
     const draftExt = draftFormat === "json" ? "json" : "md";
     const draftArtifactContent =
       draftFormat === "json"
-        ? JSON.stringify(jsonDraftObj ?? draftText, null, 2)
+        ? JSON.stringify(jsonDraftObj ?? JSON.parse(draftText), null, 2)
         : draftText;
     const draftBuffer = Buffer.from(draftArtifactContent, "utf-8");
-    await saveArtifact(
+    const finalDraftArtifact = await saveArtifact(
       reportJobId,
       "content",
       `report_content.draft.${draftExt}`,
       draftBuffer,
     );
+    await prisma.reportJob.update({
+      where: { id: reportJobId },
+      data: {
+        draftContentUrl: finalDraftArtifact.url,
+        draftFormat,
+        ...(draftFormat === "markdown" ? { draftMarkdownUrl: finalDraftArtifact.url } : {}),
+      } as Record<string, unknown>,
+    });
     await addEvent(
       reportJobId,
       draftPhase,
@@ -888,14 +902,23 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
       errorMessage: message,
       timings,
     });
-    // Persist whatever draft we had so the user can see partial content.
+    // 未验证 JSON 不写入 draftContentUrl；诊断原文如需保留，仅写 diagnostic artifact。
     try {
-      if (snapshotter) await snapshotter.flush();
-      if (snapshotter?.url) {
-        await prisma.reportJob.update({
-          where: { id: reportJobId },
-          data: { draftContentUrl: snapshotter.url } as Record<string, unknown>,
-        });
+      if (snapshotter?.length && draftFormat !== "json") {
+        await snapshotter.flush();
+        if (snapshotter.url) {
+          await prisma.reportJob.update({
+            where: { id: reportJobId },
+            data: { draftContentUrl: snapshotter.url } as Record<string, unknown>,
+          });
+        }
+      } else if (snapshotter?.length && draftFormat === "json") {
+        await saveArtifact(
+          reportJobId,
+          "diagnostics",
+          "report_content.unvalidated.json.txt",
+          Buffer.from(snapshotter.content, "utf-8"),
+        );
       }
     } catch {
       // ignore

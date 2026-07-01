@@ -173,6 +173,13 @@ export interface ContentStreamDelta {
   /** Format discriminator supplied by the generic draft endpoint. */
   format?: "markdown" | "json" | string;
 }
+export interface ContentStreamDiagnostic {
+  type: "diagnostic";
+  text?: string;
+  offset?: number;
+  format?: "markdown" | "json" | string;
+  payload?: Record<string, unknown>;
+}
 export interface ContentStreamCompleted {
   type: "completed";
   content: string;
@@ -180,7 +187,10 @@ export interface ContentStreamCompleted {
   /** Phase 7-8: format discriminator from the streaming event. */
   format?: "markdown" | "json" | string;
 }
-export type ContentStreamEvent = ContentStreamDelta | ContentStreamCompleted;
+export type ContentStreamEvent =
+  | ContentStreamDelta
+  | ContentStreamDiagnostic
+  | ContentStreamCompleted;
 
 export async function* streamReportContentMarkdown(
   contentServiceUrl: string,
@@ -284,21 +294,26 @@ export async function saveDraftMarkdown(
 /**
  * Phase 7-8: format-aware draft snapshot writer.
  *
- * When the streaming event carries ``format === "json"`` the content is
- * written as a ``.json`` artifact; otherwise the legacy ``.md`` extension
- * is used.
+ * JSON content is persisted only when ``validated`` is true. Unvalidated
+ * JSON snapshots are diagnostic artifacts and never become draftContentUrl.
  */
 export async function saveDraftContent(
   jobId: string,
   content: string,
   format: "markdown" | "json" | string,
+  validated = true,
 ): Promise<string> {
-  const ext = format === "json" ? "json" : "md";
-  const mime = format === "json" ? "application/json" : "text/markdown; charset=utf-8";
+  const isJson = format === "json";
+  const phase = isJson && !validated ? "diagnostics" : "content";
+  const ext = isJson ? "json" : "md";
+  const filename =
+    isJson && !validated
+      ? "report_content.unvalidated.json.txt"
+      : `report_content.draft.${ext}`;
   const artifact = await saveArtifact(
     jobId,
-    "content",
-    `report_content.draft.${ext}`,
+    phase,
+    filename,
     Buffer.from(content, "utf-8"),
   );
   return artifact.url;
@@ -378,6 +393,16 @@ export async function* streamDraft(
         const text = typeof parsed.text === "string" ? parsed.text : "";
         const offset = typeof parsed.offset === "number" ? parsed.offset : 0;
         yield { type: "delta", text, offset, format };
+      } else if (type === "content.unvalidated_delta") {
+        const text = typeof parsed.text === "string" ? parsed.text : "";
+        const offset = typeof parsed.offset === "number" ? parsed.offset : 0;
+        yield { type: "diagnostic", text, offset, format };
+      } else if (type === "content.diagnostic") {
+        const payload =
+          parsed.payload && typeof parsed.payload === "object"
+            ? (parsed.payload as Record<string, unknown>)
+            : undefined;
+        yield { type: "diagnostic", format, payload };
       } else if (type === "content.completed") {
         // JSON completed: content is the parsed JSON object.
         // Markdown completed: content is a string.
