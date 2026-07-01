@@ -23,14 +23,14 @@ def normalize_pct(value: object) -> str:
         return f"{text}%"
 
 
-def _clean_number(value: object) -> str:
+def _clean_number(value: object) -> int | float | str:
     if value in (None, ""):
         return ""
     try:
         number = float(value)
         if number.is_integer():
-            return str(int(number))
-        return str(number)
+            return int(number)
+        return number
     except Exception:
         return str(value).strip()
 
