@@ -31,7 +31,7 @@
     "overview": {
       "type": "string",
       "minLength": 120,
-      "maxLength": 220
+      "maxLength": 300
     },
     "background": {
       "type": "array",
@@ -39,8 +39,8 @@
       "maxItems": 2,
       "items": {
         "type": "string",
-        "minLength": 120,
-        "maxLength": 240
+        "minLength": 100,
+        "maxLength": 320
       }
     },
     "objectives": {
@@ -49,8 +49,8 @@
       "maxItems": 5,
       "items": {
         "type": "string",
-        "minLength": 30,
-        "maxLength": 100
+        "minLength": 20,
+        "maxLength": 140
       }
     },
     "question_analysis": {
@@ -65,8 +65,8 @@
           "properties": {
             "intro": {
               "type": "string",
-              "minLength": 50,
-              "maxLength": 120
+              "minLength": 40,
+              "maxLength": 160
             },
             "category_labels": {
               "type": "array",
@@ -85,8 +85,8 @@
               "maxItems": 4,
               "items": {
                 "type": "string",
-                "minLength": 60,
-                "maxLength": 160
+                "minLength": 50,
+                "maxLength": 220
               }
             }
           }
@@ -101,8 +101,8 @@
       "properties": {
         "overall": {
           "type": "string",
-          "minLength": 100,
-          "maxLength": 220
+          "minLength": 80,
+          "maxLength": 300
         },
         "strengths": {
           "type": "array",

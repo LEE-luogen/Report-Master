@@ -32,12 +32,12 @@ BANNED_PHRASES = (
 )
 
 RULES = {
-    "overview":         (120, 220),
-    "background_para":  (120, 240),
-    "objective":        (30, 100),
-    "question_intro":   (50, 120),
-    "insight":          (60, 160),
-    "overall":          (100, 220),
+    "overview":         (120, 300),
+    "background_para":  (100, 320),
+    "objective":        (20, 140),
+    "question_intro":   (40, 160),
+    "insight":          (50, 220),
+    "overall":          (80, 300),
     "category_label":   (2, 12),
 }
 BACKGROUND_PARA_COUNT = 2

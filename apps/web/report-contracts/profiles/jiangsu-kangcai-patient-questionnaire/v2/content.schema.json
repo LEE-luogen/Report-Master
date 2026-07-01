@@ -25,7 +25,7 @@
       "type": "object",
       "required": ["theme_short", "region", "period", "service_provider", "product", "brand"]
     },
-    "overview": { "type": "string", "minLength": 120 },
+    "overview": { "type": "string", "minLength": 120, "maxLength": 300 },
     "background": {
       "type": "array",
       "minItems": 2,
@@ -113,7 +113,7 @@
       "type": "object",
       "required": ["overall", "strengths", "gaps", "recommendations", "outlook"],
       "properties": {
-        "overall": { "type": "string", "minLength": 100 },
+        "overall": { "type": "string", "minLength": 80, "maxLength": 300 },
         "strengths": {
           "type": "array",
           "minItems": 3,
