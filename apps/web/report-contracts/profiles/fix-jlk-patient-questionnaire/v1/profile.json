@@ -40,6 +40,14 @@
       "description": "重点问题题号",
       "required": true,
       "data_type": "array"
+    },
+    {
+      "name": "valid_count",
+      "label": "有效样本数",
+      "description": "请输入本次调研最终纳入分析的有效样本数量",
+      "required": true,
+      "data_type": "integer",
+      "minimum": 1
     }
   ]
 }

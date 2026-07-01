@@ -569,10 +569,44 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
     throw new ContentServiceError("PROFILE_NOT_CONFIGURED", message);
   }
 
+  // ── 防御性检查：如果 Profile 要求 valid_count，但任务未提供正整数，立即失败 ──
+  const reqSnapshot = (reportJob as Record<string, unknown>).requirementsSnapshot as
+    | { required_inputs?: Array<{ key: string; type: string; required: boolean }> }
+    | null
+    | undefined;
+  const validCountRequired = reqSnapshot?.required_inputs?.some(
+    (ri) => ri.key === "valid_count" && ri.required && ri.type === "integer",
+  );
+  if (validCountRequired && (!reportJob.validCount || !Number.isInteger(reportJob.validCount) || reportJob.validCount < 1)) {
+    const message = `任务 ${reportJobId} 缺少有效样本数（valid_count），请返回任务配置页面补充。`;
+    await updateJobStatus(reportJobId, "generating_content");
+    await addEvent(reportJobId, "generate_content", "error", message, {
+      error_code: "REQUIRED_JOB_INPUT_MISSING",
+      step_id: "validate_job_inputs",
+      step_status: "failed",
+      display_message: "有效样本数未填写",
+    });
+    await updateJobStatus(reportJobId, "content_failed", {
+      failedAt: new Date(),
+      errorCode: "REQUIRED_JOB_INPUT_MISSING",
+      errorMessage: message,
+      timings,
+    });
+    await liveEmitter.emit("step.updated", {
+      stepId: "validate_job_inputs",
+      status: "failed",
+      message: "有效样本数未填写",
+      at: new Date().toISOString(),
+    });
+    await liveEmitter.emit("job.terminal", { status: "content_failed" });
+    throw new ContentServiceError("REQUIRED_JOB_INPUT_MISSING", message);
+  }
+
   let draftFormat: "markdown" | "json" | string = "markdown";
   try {
     await updateJobStatus(reportJobId, "generating_content");
     const draftPhase = "generate_draft";
+    const draftStartedAt = new Date();
     await addEvent(
       reportJobId,
       "generate_content",
@@ -596,6 +630,7 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
     // Step 2a: 生成草稿（通用草稿接口；format 由服务端 profile 决定）。
     let draftText = "";
     let jsonDraftObj: unknown = null;
+    let repairCount = 0;
 
     // 草稿快照器按 format 落盘；persist 回调读取闭包中的 draftFormat。
     const draftSnap = new DraftSnapshotter({
@@ -636,6 +671,7 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
     }
 
     if (streamingEnabled) {
+      let diagAttemptCounter = 0;
       try {
         const stream = streamDraft(CONTENT_SERVICE_URL, draftPayload, {
           internalToken: process.env.INTERNAL_TOKEN ?? "",
@@ -653,6 +689,63 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
             await persistDraftUrl();
           } else if (event.type === "diagnostic") {
             draftFormat = event.format ?? draftFormat;
+            // 保存每次模型原文和修复尝试为诊断产物
+            const diagPayload = event.payload as Record<string, unknown> | undefined;
+            const diagType = diagPayload?.type as string | undefined;
+            const attemptNum = diagPayload?.attempt as number | undefined;
+            if (diagType === "schema_validation_result") {
+              repairCount++;
+              // 记录模型调用审计事件
+              await addEvent(reportJobId, "generate_draft", "info", "模型调用审计", {
+                step_id: "generate_draft",
+                model: diagPayload?.model ?? "unknown",
+                response_format: diagPayload?.response_format ?? draftFormat,
+                attempt: attemptNum,
+                duration_ms: Date.now() - draftStartedAt.getTime(),
+                result: diagPayload?.result ?? "unknown",
+                error_count: diagPayload?.error_count ?? 0,
+                error_paths: (diagPayload?.errors as Array<{ path?: string }> | undefined)?.map((e) => e.path).filter(Boolean),
+              });
+            }
+            if (event.text && draftFormat === "json") {
+              // 保存模型原始输出：attempt=0 为初始输出，attempt=N 为第 N 次修复
+              const suffix = typeof attemptNum === "number" ? `attempt-${attemptNum}` : `attempt-${diagAttemptCounter++}`;
+              try {
+                await saveArtifact(
+                  reportJobId,
+                  "diagnostics",
+                  `report_content.${suffix}.json.txt`,
+                  Buffer.from(event.text, "utf-8"),
+                );
+              } catch (err) {
+                await addEvent(
+                  reportJobId,
+                  "generate_draft",
+                  "warning",
+                  `诊断产物保存失败: ${err instanceof Error ? err.message : String(err)}`,
+                  { step_id: "generate_draft", artifact: `report_content.${suffix}.json.txt` },
+                );
+              }
+            }
+            if (diagPayload?.errors && Array.isArray(diagPayload.errors)) {
+              const errSuffix = typeof attemptNum === "number" ? `attempt-${attemptNum}` : `errors-${diagAttemptCounter}`;
+              try {
+                await saveArtifact(
+                  reportJobId,
+                  "diagnostics",
+                  `schema-errors.${errSuffix}.json`,
+                  Buffer.from(JSON.stringify(diagPayload.errors, null, 2), "utf-8"),
+                );
+              } catch (err) {
+                await addEvent(
+                  reportJobId,
+                  "generate_draft",
+                  "warning",
+                  `诊断错误列表保存失败: ${err instanceof Error ? err.message : String(err)}`,
+                  { step_id: "generate_draft", artifact: `schema-errors.${errSuffix}.json` },
+                );
+              }
+            }
             await liveEmitter.emit("content.diagnostic", {
               format: draftFormat,
               text: event.text,
@@ -736,6 +829,7 @@ async function executePipeline(job: Job<{ reportJobId: string }>) {
         step_status: "completed",
         display_message: "报告草稿已生成",
         draft_format: draftFormat,
+        repair_count: repairCount,
       },
     );
     await liveEmitter.emit("step.updated", {

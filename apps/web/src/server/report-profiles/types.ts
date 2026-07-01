@@ -9,6 +9,7 @@ export interface InputRequirement {
   required: boolean;
   min_items?: number;
   max_items?: number;
+  minimum?: number;
 }
 
 /** A dynamic step returned to the frontend. */
@@ -37,6 +38,7 @@ export interface ReportRequirements {
     key: string;
     type: string;
     required: boolean;
+    minimum?: number;
   }>;
   optional_steps: OptionalStep[];
   constraints: {
@@ -71,9 +73,11 @@ export interface ProfileData {
   status: string;
   required_inputs: Array<{
     name: string;
+    label?: string;
     description: string;
     required?: boolean;
     data_type?: string;
+    minimum?: number;
   }>;
 }
 

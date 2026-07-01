@@ -92,6 +92,7 @@ export function buildRequirements(
     key: input.name,
     type: input.data_type ?? "string",
     required: input.required !== false,
+    ...(input.minimum !== undefined ? { minimum: input.minimum } : {}),
   }));
 
   const requirements: ReportRequirements = {

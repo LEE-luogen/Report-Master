@@ -43,6 +43,14 @@
       "description": "问卷数据源",
       "required": true,
       "data_type": "string"
+    },
+    {
+      "name": "valid_count",
+      "label": "有效样本数",
+      "description": "请输入本次调研最终纳入分析的有效样本数量",
+      "required": true,
+      "data_type": "integer",
+      "minimum": 1
     }
   ]
 }

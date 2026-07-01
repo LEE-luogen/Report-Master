@@ -22,6 +22,24 @@ export function validateDynamicInputs(
         continue;
       }
 
+      // Integer validation
+      if (req.type === "integer") {
+        if (typeof value !== "number" || !Number.isInteger(value)) {
+          errors.push({
+            path: `inputs.${req.key}`,
+            message: `${req.key} 必须为整数`,
+          });
+          continue;
+        }
+        if (req.minimum !== undefined && value < req.minimum) {
+          errors.push({
+            path: `inputs.${req.key}`,
+            message: `${req.key} 必须大于等于 ${req.minimum}`,
+          });
+        }
+        continue;
+      }
+
       // Array validation
       if (req.min_items !== undefined || req.max_items !== undefined) {
         if (!Array.isArray(value)) {
