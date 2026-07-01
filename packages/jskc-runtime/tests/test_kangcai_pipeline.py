@@ -174,6 +174,152 @@ class QuestionBindingTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+class QuestionNumberStripTests(unittest.TestCase):
+    """Test _strip_question_number_prefix and binding with numbered prefixes."""
+
+    def setUp(self):
+        self.lib = load_library(THEME_LIB)
+
+    def _build_quest(self, questions: list[dict]) -> dict:
+        return {"question_count": len(questions), "questions": questions}
+
+    # -- unit tests for _strip_question_number_prefix --
+
+    def test_strip_dot_prefix_correct_number(self):
+        from jskc_runtime.question_binding import _strip_question_number_prefix
+        text, stripped = _strip_question_number_prefix("1.您服用厄贝沙坦的主要原因？", 1)
+        self.assertTrue(stripped)
+        self.assertEqual(text, "您服用厄贝沙坦的主要原因？")
+
+    def test_strip_fullwidth_dot_prefix(self):
+        from jskc_runtime.question_binding import _strip_question_number_prefix
+        text, stripped = _strip_question_number_prefix("1．您服用厄贝沙坦的主要原因？", 1)
+        self.assertTrue(stripped)
+        self.assertEqual(text, "您服用厄贝沙坦的主要原因？")
+
+    def test_strip_enum_comma_prefix(self):
+        from jskc_runtime.question_binding import _strip_question_number_prefix
+        text, stripped = _strip_question_number_prefix("1、您服用厄贝沙坦的主要原因？", 1)
+        self.assertTrue(stripped)
+        self.assertEqual(text, "您服用厄贝沙坦的主要原因？")
+
+    def test_strip_paren_prefix(self):
+        from jskc_runtime.question_binding import _strip_question_number_prefix
+        text, stripped = _strip_question_number_prefix("1)您服用厄贝沙坦的主要原因？", 1)
+        self.assertTrue(stripped)
+        self.assertEqual(text, "您服用厄贝沙坦的主要原因？")
+
+    def test_strip_di_question_format(self):
+        from jskc_runtime.question_binding import _strip_question_number_prefix
+        text, stripped = _strip_question_number_prefix("第1题：您服用厄贝沙坦的主要原因？", 1)
+        self.assertTrue(stripped)
+        self.assertEqual(text, "您服用厄贝沙坦的主要原因？")
+
+    def test_wrong_number_prefix_not_stripped(self):
+        from jskc_runtime.question_binding import _strip_question_number_prefix
+        text, stripped = _strip_question_number_prefix("2.您服用厄贝沙坦的主要原因？", 1)
+        self.assertFalse(stripped)
+        self.assertEqual(text, "2.您服用厄贝沙坦的主要原因？")
+
+    def test_body_text_number_not_stripped(self):
+        """'1型糖尿病' is body text, not a question number prefix."""
+        from jskc_runtime.question_binding import _strip_question_number_prefix
+        text, stripped = _strip_question_number_prefix("1型糖尿病的用药管理", 1)
+        self.assertFalse(stripped)
+
+    def test_decimal_not_stripped(self):
+        """'1.5mg' is body text, not a question number prefix."""
+        from jskc_runtime.question_binding import _strip_question_number_prefix
+        text, stripped = _strip_question_number_prefix("1.5mg剂量", 1)
+        self.assertFalse(stripped)
+
+    def test_no_prefix_unchanged(self):
+        from jskc_runtime.question_binding import _strip_question_number_prefix
+        text, stripped = _strip_question_number_prefix("您服用厄贝沙坦的主要原因？", 1)
+        self.assertFalse(stripped)
+        self.assertEqual(text, "您服用厄贝沙坦的主要原因？")
+
+    # -- binding integration tests with prefixed questions --
+
+    def test_binding_with_dot_prefix_succeeds(self):
+        """Questionnaire with '1.您服用...' should bind to theme expecting '您服用...'."""
+        theme = find_theme(self.lib, "厄贝沙坦氢氯噻嗪片依从性与用药习惯的调研问卷-患者")
+        # Build a minimal quest with prefixed texts that match the theme
+        quest = self._build_quest([
+            {"number": 1, "text": "1.您服用厄贝沙坦氢氯噻嗪片的主要原因是什么？", "total": 100,
+             "options": [{"label": "A", "text": "降压", "count": 50, "pct": "50.00%"}]},
+        ])
+        # Only check binding for the first question
+        mini_theme = dict(theme)
+        mini_theme["questions"] = [theme["questions"][0]]  # q01, src_num=1
+        r = bind(mini_theme, quest)
+        self.assertTrue(r["passed"], r["errors"])
+        b = r["bindings"][0]
+        self.assertEqual(b["text_match"], "normalized")
+        self.assertTrue(b.get("prefix_stripped"))
+
+    def test_binding_with_wrong_prefix_fails(self):
+        """Wrong question number prefix should not match."""
+        theme = find_theme(self.lib, "厄贝沙坦氢氯噻嗪片依从性与用药习惯的调研问卷-患者")
+        # Theme expects source#1 with specific text, but questionnaire has "2.xxx"
+        quest = self._build_quest([
+            {"number": 1, "text": "2.完全不相关的题干文本", "total": 100,
+             "options": [{"label": "A", "text": "x", "count": 50, "pct": "50.00%"}]},
+        ])
+        mini_theme = dict(theme)
+        mini_theme["questions"] = [theme["questions"][0]]  # q01, src_num=1
+        r = bind(mini_theme, quest)
+        self.assertFalse(r["passed"])
+        self.assertTrue(any("binding.q01" in e["location"] for e in r["errors"]))
+
+    def test_binding_swapped_questions_still_fails(self):
+        """Even with prefix stripping, swapped question texts must fail."""
+        theme = find_theme(self.lib, "厄贝沙坦氢氯噻嗪片依从性与用药习惯的调研问卷-患者")
+        # Swap q01 (src#1) and q02 (src#3) texts
+        quest = self._build_quest([
+            {"number": 1, "text": "1." + theme["questions"][1]["question_text"], "total": 100,
+             "options": [{"label": "A", "text": "x", "count": 50, "pct": "50.00%"}]},
+        ])
+        mini_theme = dict(theme)
+        mini_theme["questions"] = [theme["questions"][0]]  # q01 expects src#1 text
+        r = bind(mini_theme, quest)
+        # After stripping "1.", the text is theme q02 text, not q01 text → must fail
+        self.assertFalse(r["passed"])
+
+    def test_binding_prefix_stripped_records_normalized(self):
+        """Binding with prefix-stripped match should record normalized."""
+        theme = find_theme(self.lib, "厄贝沙坦氢氯噻嗪片依从性与用药习惯的调研问卷-患者")
+        q01_text = theme["questions"][0]["question_text"]
+        quest = self._build_quest([
+            {"number": 1, "text": f"1.{q01_text}", "total": 100,
+             "options": [{"label": "A", "text": "降压", "count": 50, "pct": "50.00%"}]},
+        ])
+        mini_theme = dict(theme)
+        mini_theme["questions"] = [theme["questions"][0]]
+        r = bind(mini_theme, quest)
+        self.assertTrue(r["passed"], r["errors"])
+        b = r["bindings"][0]
+        self.assertTrue(b.get("prefix_stripped"))
+        self.assertEqual(b["text_match"], "normalized")
+
+
+# ---------------------------------------------------------------------------
+class PreflightWithNumberedQuestionsTests(unittest.TestCase):
+    """Runtime preflight → payload offline E2E with real numbered question stems."""
+
+    def test_preflight_passes_with_dot_prefixed_questions(self):
+        """Full preflight/binding on questions with '1.', '2.' etc prefixes."""
+        from jskc_runtime.content_preflight import run_preflight
+        content = json.loads((FIX / "master-content.json").read_text(encoding="utf-8"))
+        theme_name = content["meta"]["theme"]
+        theme = find_theme(load_library(THEME_LIB), theme_name)
+        quest = parse_sheet(FIX / "master-questionnaire.xlsx")
+        self.assertGreater(len(quest["questions"]), 0)
+        r = run_preflight(content, quest, theme)
+        self.assertTrue(r["passed"], r["errors"])
+
+
+# ---------------------------------------------------------------------------
 class PreflightTests(unittest.TestCase):
     def setUp(self):
         self.lib = load_library(THEME_LIB)
@@ -233,7 +379,11 @@ class PreflightTests(unittest.TestCase):
         quest = parse_sheet(FIX / "master-questionnaire.xlsx")
         theme = find_theme(self.lib, content["meta"]["theme"])
         r = run_preflight(content, quest, theme)
-        self.assertFalse(r["passed"])
+        # Banned phrases are now warnings, not blocking errors
+        self.assertTrue(r["passed"])
+        self.assertGreater(len(r["warnings"]), 0)
+        self.assertTrue(any("安全性极高" in str(w.get("actual", ""))
+                            for w in r["warnings"]))
 
     def test_question_type_warning_when_unset(self):
         """After P2-5 upgrade: all 82 questions are now 'single'.

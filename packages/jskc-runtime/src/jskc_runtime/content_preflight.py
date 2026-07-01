@@ -1,27 +1,34 @@
 """Centralised preflight checks for report content + questionnaire.
 
 Migrated from the standalone Skill's ``scripts/preflight_content.py``.
-Behaviour is preserved verbatim. The only changes are import style:
-``from .question_binding import bind`` instead of the sys.path hack.
+After the warning-first refactor:
 
-Key invariants (all preserved):
-  * Binding is performed FIRST via :func:`question_binding.bind`; any
-    binding failure aborts the rest of the content checks for that question.
-  * Citation / coverage checks use the BOUND options (not by question_ref).
-  * Numeric self-consistency: per-option ``pct ≈ count/total ±1pp``, pct
-    in ``[0, 100]``.
-  * question_type aware totals:
-      - ``single``   : sum(pct) ≈ 100 ±1.5, sum(count) ≈ total ±1
-      - ``multiple`` : totals SKIPPED entirely
-      - null/unset   : warning only (调整 1), NOT an error
-  * Banned phrases, repeated filler, meta/region/period drift, length
-    ranges, category labels uniqueness, summary structure.
+  * **Errors (blockers):** structural issues, binding failures, meta
+    conflicts, numeric self-consistency, factual citation errors,
+    duplicate category labels, missing chapters/questions.
+  * **Warnings (advisory):** content length, item count, label quality,
+    quantification coverage, repeated filler, banned medical wording.
+
+Warning-first invariants:
+  * ``passed`` is driven **only** by ``not errs``.
+  * Warnings use stable codes from :mod:`jskc_runtime.quality_policy`.
+  * Every warning includes ``code``, ``severity``, ``location``,
+    ``actual``, ``expected``, ``fix``, and ``message``.
+  * Quality thresholds come from :data:`QUALITY_RANGES` (SSOT).
 """
 from __future__ import annotations
 
 import re
 from typing import Any
 
+from .quality_policy import (
+    CATEGORY_LABEL_REVIEW,
+    CONTENT_COUNT_REVIEW,
+    CONTENT_LENGTH_REVIEW,
+    QUANTIFICATION_REVIEW,
+    WORDING_REVIEW,
+    QUALITY_RANGES,
+)
 from .question_binding import bind
 
 # ---------------------------------------------------------------------------
@@ -31,26 +38,7 @@ BANNED_PHRASES = (
     "打造标杆性药品", "彻底治愈", "100%有效", "零副作用",
 )
 
-RULES = {
-    "overview":         (120, 300),
-    "background_para":  (100, 320),
-    "objective":        (20, 140),
-    "question_intro":   (40, 160),
-    "insight":          (50, 220),
-    "overall":          (80, 300),
-    "category_label":   (2, 12),
-}
-BACKGROUND_PARA_COUNT = 2
-OBJECTIVES_RANGE = (3, 5)
-INSIGHTS_RANGE = (3, 4)
-INSIGHTS_WITH_DATA_MIN = 2
-STRENGTHS_RANGE = (3, 5)
-GAPS_RANGE = (2, 4)
-RECOMMENDATIONS_RANGE = (3, 5)
-RECOMMENDATION_ACTIONS_RANGE = (1, 3)
-OUTLOOK_RANGE = (3, 4)
-
-# Numeric tolerances
+# Numeric tolerances (blockers)
 PCT_VS_COUNT_TOL = 1.0       # |pct - count/total*100| <= 1.0pp
 PCT_SUM_TOL_SINGLE = 1.5     # |sum(pct) - 100| <= 1.5pp for single-choice
 COUNT_SUM_TOL_SINGLE = 1     # |sum(count) - total| <= 1 person for single-choice
@@ -72,8 +60,22 @@ def _err(loc: str, actual: Any, expected: str, fix: str, **extra) -> dict:
     return e
 
 
+def _warn(loc: str, actual: Any, expected: str, fix: str, code: str, **extra) -> dict:
+    w = {
+        "code": code,
+        "severity": "review_required",
+        "location": loc,
+        "actual": actual,
+        "expected": expected,
+        "fix": fix,
+        "message": f"{loc}：{actual!r}；{expected}；{fix}",
+    }
+    w.update(extra)
+    return w
+
+
 # ---------------------------------------------------------------------------
-# Citation validation (works on a single bound question)
+# Citation validation (works on a single bound question) — ERRORS
 # ---------------------------------------------------------------------------
 PCT_RE = re.compile(r"(\d{1,3}(?:\.\d{1,2})?)\s*%")
 COUNT_RE = re.compile(r"(\d{2,6})\s*(?:人|位|名)")
@@ -165,11 +167,32 @@ def _has_data_token(text: str) -> bool:
     return any(token in (text or "") for token in SOFT_QUANT)
 
 
-def _check_length(text: str, rule_key: str, where: str) -> list[dict]:
-    lo, hi = RULES[rule_key]
+# ---------------------------------------------------------------------------
+# Quality checks — WARNINGS (advisory, not blocking)
+# ---------------------------------------------------------------------------
+def _check_length(text: str, range_key: str, where: str) -> list[dict]:
+    lo, hi = QUALITY_RANGES[range_key]
     n = _char_len(text)
     if n < lo or n > hi:
-        return [_err(where, f"长度={n}", f"字数范围 {lo}-{hi}", "调整段落长度")]
+        direction = "偏短" if n < lo else "偏长"
+        return [_warn(
+            where, f"长度={n}",
+            f"建议字数范围 {lo}-{hi}（当前{n}字，{direction}）",
+            "根据需要扩充或精简段落内容",
+            code=CONTENT_LENGTH_REVIEW,
+        )]
+    return []
+
+
+def _check_count(actual: int, range_key: str, where: str) -> list[dict]:
+    lo, hi = (QUALITY_RANGES[range_key][0], QUALITY_RANGES[range_key][1])
+    if isinstance(lo, int) and isinstance(hi, int) and not (lo <= actual <= hi):
+        return [_warn(
+            where, f"数量={actual}",
+            f"建议 {lo}-{hi} 项（当前 {actual} 项）",
+            "根据需要增减条目",
+            code=CONTENT_COUNT_REVIEW,
+        )]
     return []
 
 
@@ -177,18 +200,39 @@ def _check_banned(text: str, where: str) -> list[dict]:
     out = []
     for phrase in BANNED_PHRASES:
         if phrase in (text or ""):
-            out.append(_err(
-                where, phrase, "禁用医疗结论",
+            out.append(_warn(
+                where, phrase, "避免使用绝对化医疗结论措辞",
                 "改写为'本次样本结果显示……''受访患者反馈表明……'等表达",
+                code=WORDING_REVIEW,
             ))
     return out
 
 
+def _check_repeated_filler(text: str, where: str, warns: list) -> None:
+    """Flag paragraphs where a filler sentence appears 3+ times."""
+    sentences = re.split(r"[。；;]", text or "")
+    counts: dict[str, int] = {}
+    for s in sentences:
+        s = s.strip()
+        if len(s) < 10:
+            continue
+        counts[s] = counts.get(s, 0) + 1
+    for s, n in counts.items():
+        if n >= 3:
+            warns.append(_warn(
+                f"{where}.repeat_filler", s,
+                f"同一句子重复 {n} 次",
+                "去除重复填充句，确保文案逐段独立撰写",
+                code=WORDING_REVIEW,
+            ))
+            break
+
+
 # ---------------------------------------------------------------------------
-# Question-level numeric self-consistency
+# Question-level numeric self-consistency — ERRORS
 # ---------------------------------------------------------------------------
 def _check_numeric_consistency(binding: dict) -> tuple[list[dict], list[dict]]:
-    """Return (errors, warnings). Warnings are non-blocking."""
+    """Return (errors, warnings). Warnings are for unconfigured question_type."""
     errs: list[dict] = []
     warns: list[dict] = []
     where = f"binding.{binding['theme_ref']}"
@@ -203,7 +247,6 @@ def _check_numeric_consistency(binding: dict) -> tuple[list[dict], list[dict]]:
     # Per-option range + pct ≈ count/total
     for i, opt in enumerate(options):
         loc = f"{where}.options[{i}]"
-        # pct in range [0,100]
         m = PCT_RE.match(str(opt.get("pct", "")).strip())
         if not m:
             errs.append(_err(f"{loc}.pct", opt.get("pct"), "形如 '12.34%'", "检查解析输出"))
@@ -219,7 +262,6 @@ def _check_numeric_consistency(binding: dict) -> tuple[list[dict], list[dict]]:
                 "百分比必须在 0%–100% 之间",
                 "检查问卷数据；调整 4：禁止静默截断",
             ))
-        # pct ≈ count/total*100 (only when total > 0)
         cnt = opt.get("count")
         if total and isinstance(cnt, (int, float)) and not isinstance(cnt, bool):
             expected = (cnt / total) * 100.0
@@ -230,7 +272,6 @@ def _check_numeric_consistency(binding: dict) -> tuple[list[dict], list[dict]]:
                     "校对问卷的人数与百分比",
                 ))
 
-    # Totals — only enforced when question_type is explicit (调整 1)
     sum_pct = sum(
         float(PCT_RE.match(str(o.get("pct", "")).strip()).group(1))
         for o in options
@@ -256,44 +297,25 @@ def _check_numeric_consistency(binding: dict) -> tuple[list[dict], list[dict]]:
                 "校对问卷人数",
             ))
     elif qtype == "multiple":
-        # skipped — multiple-choice totals are not constrained
         pass
     else:
-        # question_type not configured — warning only (调整 1)
-        warns.append(_err(
-            f"{where}.question_type", qtype,
-            "建议在 theme_library 中显式标注 'single' / 'multiple' 以启用合计硬校验",
-            "在 data/theme_library.json 为该题配置 question_type",
-            severity="warning",
-            sum_pct=round(sum_pct, 2),
-            sum_count=sum_count,
-        ))
+        warns.append({
+            "code": "QUESTION_TYPE_REVIEW",
+            "severity": "review_required",
+            "location": f"{where}.question_type",
+            "actual": qtype,
+            "expected": "建议在 theme_library 中显式标注 'single' / 'multiple' 以启用合计硬校验",
+            "fix": "在 data/theme_library.json 为该题配置 question_type",
+            "message": f"{where}.question_type：未设置；建议标注 'single'/'multiple'",
+            "sum_pct": round(sum_pct, 2),
+            "sum_count": sum_count,
+        })
     return errs, warns
 
 
 # ---------------------------------------------------------------------------
-def _check_repeated_filler(text: str, where: str, errs: list) -> None:
-    """P1-2: flag paragraphs where a filler sentence appears 3+ times."""
-    sentences = re.split(r"[。；;]", text or "")
-    counts: dict[str, int] = {}
-    for s in sentences:
-        s = s.strip()
-        if len(s) < 10:
-            continue
-        counts[s] = counts.get(s, 0) + 1
-    for s, n in counts.items():
-        if n >= 3:
-            errs.append(_err(
-                f"{where}.repeat_filler", s,
-                f"同一句子重复 {n} 次",
-                "去除重复填充句，确保文案逐段独立撰写",
-            ))
-            break
-
-
-# ---------------------------------------------------------------------------
 def _check_meta_vs_body(content: dict, meta: dict, errs: list) -> None:
-    """P1-1: catch hand-edited JSON where body text references a different
+    """Catch hand-edited JSON where body text references a different
     region or period than what meta claims."""
     scan_fields = ["overview"] + [
         v for v in (content.get("background") or []) if isinstance(v, str)
@@ -337,7 +359,7 @@ def run_preflight(content: dict, questionnaire: dict, theme: dict) -> dict:
 
     meta = content.get("meta", {}) or {}
 
-    # Metadata basics
+    # Metadata basics — ERRORS
     for key, label in (
         ("theme", "meta.theme"),
         ("product", "meta.product"),
@@ -352,10 +374,10 @@ def run_preflight(content: dict, questionnaire: dict, theme: dict) -> dict:
     if not isinstance(vc, int) or vc <= 0:
         errs.append(_err("meta.valid_count", vc, "正整数", "填写有效样本量"))
 
-    # P1-1: detect stale meta values in body text (hand-edited JSON with mismatches)
+    # Meta vs body drift — ERRORS
     _check_meta_vs_body(content, meta, errs)
 
-    # Theme hit
+    # Theme hit — ERRORS
     if meta.get("theme") != theme["theme"]:
         errs.append(_err(
             "meta.theme", meta.get("theme"),
@@ -363,12 +385,12 @@ def run_preflight(content: dict, questionnaire: dict, theme: dict) -> dict:
             "对齐主题名（不要做模糊匹配）",
         ))
 
-    # ---- BINDING (must precede content checks) ----
+    # ---- BINDING (must precede content checks) — ERRORS ----
     binding_report = bind(theme, questionnaire)
     errs.extend(binding_report["errors"])
     bindings_by_ref = {b["theme_ref"]: b for b in binding_report["bindings"]}
 
-    # Numeric self-consistency per bound question
+    # Numeric self-consistency per bound question — ERRORS / warnings
     for b in binding_report["bindings"]:
         e, w = _check_numeric_consistency(b)
         errs.extend(e)
@@ -377,18 +399,25 @@ def run_preflight(content: dict, questionnaire: dict, theme: dict) -> dict:
         if isinstance(vc, int) and b.get("total"):
             diff = abs(b["total"] - vc) / max(vc, 1)
             if diff > 0.005:
-                warns.append(_err(
-                    f"binding.{b['theme_ref']}.total",
-                    b["total"],
-                    f"建议接近 meta.valid_count={vc}（差异 >0.5%）",
-                    "确认问卷题目与 valid_count 是否同一样本",
-                    severity="warning",
-                ))
+                warns.append({
+                    "code": "BINDING_TOTAL_REVIEW",
+                    "severity": "review_required",
+                    "location": f"binding.{b['theme_ref']}.total",
+                    "actual": b["total"],
+                    "expected": f"建议接近 meta.valid_count={vc}（差异 >0.5%）",
+                    "fix": "确认问卷题目与 valid_count 是否同一样本",
+                    "message": (
+                        f"binding.{b['theme_ref']}.total：{b['total']}；"
+                        f"建议接近 meta.valid_count={vc}（差异 >0.5%）"
+                    ),
+                })
+
+    # ---- Content quality checks — WARNINGS (advisory) ----
 
     # Overview
-    errs += _check_length(content.get("overview", ""), "overview", "overview")
-    errs += _check_banned(content.get("overview", ""), "overview")
-    _check_repeated_filler(content.get("overview", ""), "overview", errs)
+    warns += _check_length(content.get("overview", ""), "overview", "overview")
+    warns += _check_banned(content.get("overview", ""), "overview")
+    _check_repeated_filler(content.get("overview", ""), "overview", warns)
     ov = content.get("overview", "") or ""
     if str(meta.get("region", "")) and meta["region"] not in ov:
         errs.append(_err("overview", ov, "概述必须出现地区", "在概述中提及地区"))
@@ -397,21 +426,23 @@ def run_preflight(content: dict, questionnaire: dict, theme: dict) -> dict:
 
     # Background
     bg = content.get("background") or []
-    if not isinstance(bg, list) or len(bg) != BACKGROUND_PARA_COUNT:
-        errs.append(_err("background", bg, f"恰好 {BACKGROUND_PARA_COUNT} 段", "调整段数"))
+    if not isinstance(bg, list) or len(bg) == 0:
+        errs.append(_err("background", bg, "至少 1 段", "补充背景段落"))
     else:
+        warns += _check_count(len(bg), "background_count", "background")
         for i, p in enumerate(bg):
-            errs += _check_length(p, "background_para", f"background[{i}]")
-            errs += _check_banned(p, f"background[{i}]")
-            _check_repeated_filler(p, f"background[{i}]", errs)
+            warns += _check_length(p, "background_para", f"background[{i}]")
+            warns += _check_banned(p, f"background[{i}]")
+            _check_repeated_filler(p, f"background[{i}]", warns)
 
     # Objectives
     obj = content.get("objectives") or []
-    if not isinstance(obj, list) or not (OBJECTIVES_RANGE[0] <= len(obj) <= OBJECTIVES_RANGE[1]):
-        errs.append(_err("objectives", obj, f"{OBJECTIVES_RANGE[0]}-{OBJECTIVES_RANGE[1]} 条", "调整条数"))
+    if not isinstance(obj, list) or len(obj) == 0:
+        errs.append(_err("objectives", obj, "至少 1 条", "补充调研目标"))
     else:
+        warns += _check_count(len(obj), "objectives_count", "objectives")
         for i, p in enumerate(obj):
-            errs += _check_length(p, "objective", f"objectives[{i}]")
+            warns += _check_length(p, "objective", f"objectives[{i}]")
 
     # Question analysis — keyed by theme.question_ref
     theme_refs = [q["question_ref"] for q in theme["questions"]]
@@ -429,16 +460,14 @@ def run_preflight(content: dict, questionnaire: dict, theme: dict) -> dict:
     for ref in theme_refs:
         block = analysis.get(ref) or {}
         b = bindings_by_ref.get(ref)
-        # If binding failed for this ref we already reported it; still check
-        # shape so authors can fix everything in one pass.
-        errs += _check_length(block.get("intro", ""), "question_intro", f"question_analysis.{ref}.intro")
-        errs += _check_banned(block.get("intro", ""), f"question_analysis.{ref}.intro")
+
+        warns += _check_length(block.get("intro", ""), "question_intro", f"question_analysis.{ref}.intro")
+        warns += _check_banned(block.get("intro", ""), f"question_analysis.{ref}.intro")
 
         labels = block.get("category_labels") or []
         expected_n = len(b["options"]) if b else None
         if expected_n is None:
-            # binding missing — we already recorded a binding error
-            pass
+            pass  # binding missing — already reported
         elif not isinstance(labels, list) or len(labels) != expected_n:
             errs.append(_err(
                 f"question_analysis.{ref}.category_labels",
@@ -450,11 +479,13 @@ def run_preflight(content: dict, questionnaire: dict, theme: dict) -> dict:
             seen = set()
             for j, lab in enumerate(labels):
                 n = _char_len(lab)
-                if n < RULES["category_label"][0] or n > RULES["category_label"][1]:
-                    errs.append(_err(
+                lo, hi = QUALITY_RANGES["category_label"]
+                if n < lo or n > hi:
+                    warns.append(_warn(
                         f"question_analysis.{ref}.category_labels[{j}]", lab,
-                        f"字数 {RULES['category_label'][0]}-{RULES['category_label'][1]}",
-                        "调整标签长度",
+                        f"建议标签字数 {lo}-{hi}（当前 {n} 字）",
+                        "调整标签长度或合并/拆分",
+                        code=CATEGORY_LABEL_REVIEW,
                     ))
                 if lab in seen:
                     errs.append(_err(
@@ -464,43 +495,48 @@ def run_preflight(content: dict, questionnaire: dict, theme: dict) -> dict:
                 seen.add(lab)
 
         insights = block.get("insights") or []
-        if not isinstance(insights, list) or not (INSIGHTS_RANGE[0] <= len(insights) <= INSIGHTS_RANGE[1]):
+        if not isinstance(insights, list) or len(insights) == 0:
             errs.append(_err(
                 f"question_analysis.{ref}.insights",
                 f"len={len(insights) if isinstance(insights, list) else insights}",
-                f"段数 {INSIGHTS_RANGE[0]}-{INSIGHTS_RANGE[1]}",
-                "调整分析段数",
+                "至少 1 段分析",
+                "补充分析内容",
             ))
         elif b is not None:
+            warns += _check_count(len(insights), "insights_count", f"question_analysis.{ref}.insights")
             data_paras = 0
             for j, ins in enumerate(insights):
-                errs += _check_length(ins, "insight", f"question_analysis.{ref}.insights[{j}]")
-                errs += _check_banned(ins, f"question_analysis.{ref}.insights[{j}]")
-                _check_repeated_filler(ins, f"question_analysis.{ref}.insights[{j}]", errs)
+                warns += _check_length(ins, "insight", f"question_analysis.{ref}.insights[{j}]")
+                warns += _check_banned(ins, f"question_analysis.{ref}.insights[{j}]")
+                _check_repeated_filler(ins, f"question_analysis.{ref}.insights[{j}]", warns)
                 errs += _validate_citations(ins, b, f"question_analysis.{ref}.insights[{j}]")
                 if _has_data_token(ins):
                     data_paras += 1
-            if data_paras < INSIGHTS_WITH_DATA_MIN:
-                errs.append(_err(
+            min_data = QUALITY_RANGES["insights_with_data_min"]
+            if data_paras < min_data:
+                warns.append(_warn(
                     f"question_analysis.{ref}.insights",
                     f"含数据段数={data_paras}",
-                    f"≥{INSIGHTS_WITH_DATA_MIN} 段含真实数据或概括性量化词",
+                    f"建议至少 {min_data} 段含真实数据或概括性量化词",
                     "在分析中加入百分比、人数或'近七成/超过六成'等概括",
+                    code=QUANTIFICATION_REVIEW,
                 ))
 
     # Summary
     summary = content.get("summary") or {}
-    errs += _check_length(summary.get("overall", ""), "overall", "summary.overall")
-    errs += _check_banned(summary.get("overall", ""), "summary.overall")
+    warns += _check_length(summary.get("overall", ""), "overall", "summary.overall")
+    warns += _check_banned(summary.get("overall", ""), "summary.overall")
 
-    def _check_titled_list(items, lo, hi, where, body_key="body"):
+    def _check_titled_list(items, count_key, where, body_key="body"):
         e = []
-        if not isinstance(items, list) or not (lo <= len(items) <= hi):
-            e.append(_err(where, items, f"{lo}-{hi} 项", "调整数量"))
-            return e
+        w = []
+        if not isinstance(items, list) or len(items) == 0:
+            e.append(_err(where, items, "至少 1 项", "补充内容"))
+            return e, w
+        w += _check_count(len(items), count_key, where)
         for i, it in enumerate(items):
             if not isinstance(it, dict):
-                e.append(_err(f"{where}[{i}]", it, "对象", "改为 {title,body} 形式"))
+                e.append(_err(f"{where}[{i}]", it, "对象", "改为 {{title,{body_key}}} 形式"))
                 continue
             if not str(it.get("title", "")).strip():
                 e.append(_err(f"{where}[{i}].title", it.get("title"), "非空", "补齐 title"))
@@ -509,18 +545,21 @@ def run_preflight(content: dict, questionnaire: dict, theme: dict) -> dict:
                 if not str(body or "").strip():
                     e.append(_err(f"{where}[{i}].body", body, "非空", "补齐 body"))
                 else:
-                    e += _check_banned(body, f"{where}[{i}].body")
-        return e
+                    w += _check_banned(body, f"{where}[{i}].body")
+        return e, w
 
-    errs += _check_titled_list(summary.get("strengths"), *STRENGTHS_RANGE, "summary.strengths")
-    errs += _check_titled_list(summary.get("gaps"), *GAPS_RANGE, "summary.gaps")
+    e, w = _check_titled_list(summary.get("strengths"), "strengths_count", "summary.strengths")
+    errs += e; warns += w
+
+    e, w = _check_titled_list(summary.get("gaps"), "gaps_count", "summary.gaps")
+    errs += e; warns += w
 
     recs = summary.get("recommendations") or []
-    lo, hi = RECOMMENDATIONS_RANGE
-    if not isinstance(recs, list) or not (lo <= len(recs) <= hi):
-        errs.append(_err("summary.recommendations", recs, f"{lo}-{hi} 组", "调整数量"))
+    if not isinstance(recs, list) or len(recs) == 0:
+        errs.append(_err("summary.recommendations", recs, "至少 1 组", "补充建议"))
     else:
-        a_lo, a_hi = RECOMMENDATION_ACTIONS_RANGE
+        warns += _check_count(len(recs), "recommendations_count", "summary.recommendations")
+        a_lo, a_hi = QUALITY_RANGES["recommendation_actions_count"]
         for i, r in enumerate(recs):
             if not isinstance(r, dict):
                 errs.append(_err(f"summary.recommendations[{i}]", r, "对象", "改为 {title,actions}"))
@@ -528,13 +567,21 @@ def run_preflight(content: dict, questionnaire: dict, theme: dict) -> dict:
             if not str(r.get("title", "")).strip():
                 errs.append(_err(f"summary.recommendations[{i}].title", r.get("title"), "非空", "补 title"))
             actions = r.get("actions") or []
-            if not isinstance(actions, list) or not (a_lo <= len(actions) <= a_hi):
+            if not isinstance(actions, list) or len(actions) == 0:
                 errs.append(_err(
                     f"summary.recommendations[{i}].actions", actions,
-                    f"{a_lo}-{a_hi} 条具体措施", "调整 actions 数量",
+                    "至少 1 条具体措施", "补充 actions",
+                ))
+            elif not (a_lo <= len(actions) <= a_hi):
+                warns.append(_warn(
+                    f"summary.recommendations[{i}].actions", f"数量={len(actions)}",
+                    f"建议 {a_lo}-{a_hi} 条具体措施（当前 {len(actions)} 条）",
+                    "根据需要增减措施条数",
+                    code=CONTENT_COUNT_REVIEW,
                 ))
 
-    errs += _check_titled_list(summary.get("outlook"), *OUTLOOK_RANGE, "summary.outlook")
+    e, w = _check_titled_list(summary.get("outlook"), "outlook_count", "summary.outlook")
+    errs += e; warns += w
 
     return {
         "passed": not errs,

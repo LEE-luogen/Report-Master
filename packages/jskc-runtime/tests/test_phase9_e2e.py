@@ -178,7 +178,11 @@ class ContentContractP0Tests(unittest.TestCase):
         c = copy.deepcopy(self.content)
         c["overview"] += "本品安全性极高。"
         r = run_preflight(c, self.quest, self.theme)
-        self.assertFalse(r["passed"])
+        # Banned phrases are now warnings, not blocking errors
+        self.assertTrue(r["passed"])
+        self.assertGreater(len(r["warnings"]), 0)
+        self.assertTrue(any("安全性极高" in str(w.get("actual", ""))
+                            for w in r["warnings"]))
 
 
 class ContentContractP1Tests(unittest.TestCase):
@@ -217,7 +221,7 @@ class ContentContractP2Tests(unittest.TestCase):
         c = copy.deepcopy(self.content)
         c["overview"] = c["overview"][:120] + "本品疗效确切安全性良好。" * 4
         r = run_preflight(c, self.quest, self.theme)
-        self.assertTrue(any("repeat_filler" in e.get("location", "") for e in r["errors"]))
+        self.assertTrue(any("repeat_filler" in w.get("location", "") for w in r["warnings"]))
 
 
 class ContentContractP3Tests(unittest.TestCase):
@@ -259,19 +263,21 @@ class ErrorCaseGuardTests(unittest.TestCase):
             build_payload(content, quest, theme)
 
     def test_kangcai_markdown_draft_schema_rejected(self):
+        # Schema now only guards structure; quality thresholds are advisory.
+        # Structural violations still block.
         bad_input = {
             "meta": {"theme": "x", "product": "x", "brand": "x", "region": "x",
                       "survey_period": "x", "valid_count": 100, "service_provider": "x"},
-            "overview": "too short",
-            "background": ["段落一" * 40, "段落二" * 40],
-            "objectives": ["目标" * 15, "目标" * 15, "目标" * 15],
+            "overview": "",  # empty string → minLength: 1 fails
+            "background": [],
+            "objectives": [],
             "question_analysis": {},
             "summary": {
-                "overall": "总评" * 30,
-                "strengths": [{"title": "s", "body": "b"}],
-                "gaps": [{"title": "g", "body": "b"}],
-                "recommendations": [{"title": "r", "actions": ["a"]}],
-                "outlook": [{"title": "o", "body": "b"}],
+                "overall": "x",
+                "strengths": [],
+                "gaps": [],
+                "recommendations": [],
+                "outlook": [],
             },
         }
         errs = validate_report_content_input(bad_input)

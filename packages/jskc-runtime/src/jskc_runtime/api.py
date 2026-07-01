@@ -146,6 +146,9 @@ def build_envelope(
 
     payload = _build_payload(content, questionnaire, theme)
 
+    warnings = preflight.get("warnings", [])
+    quality_status = "review_required" if warnings else "passed"
+
     envelope = {
         "contract_version": ENVELOPE_CONTRACT,
         "profile_id": PROFILE_ID,
@@ -175,9 +178,9 @@ def build_envelope(
             "theme": payload["theme"],
         },
         "quality": {
-            "status": "passed",
+            "status": quality_status,
             "errors": [],
-            "warnings": preflight.get("warnings", []),
+            "warnings": warnings,
             "binding": preflight.get("binding", {}),
         },
         # ``payload`` is duplicated under a private key so the renderer
