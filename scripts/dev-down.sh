@@ -7,7 +7,7 @@ for name in worker web template content; do
   file="$RUNTIME_DIR/$name.pid"
   if test -f "$file"; then
     pid="$(cat "$file")"
-    info "停止 $name（PID $pid）"
+    info "停止 ${name}（PID ${pid}）"
     stop_pid "$pid"
     rm -f "$file"
   fi

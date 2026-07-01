@@ -31,9 +31,9 @@ if test -f "$RUNTIME_DIR/worker.pid"; then stop_pid "$(cat "$RUNTIME_DIR/worker.
 if test -f "$PROJECT_ROOT/logs/worker.pid"; then stop_pid "$(cat "$PROJECT_ROOT/logs/worker.pid")"; fi
 
 info "启动 content-service"
-(cd "$PROJECT_ROOT/apps/content-service" && nohup /bin/zsh -lc 'set -a; source .env; source ../web/.env; set +a; exec ../../.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 18760' >"$RUNTIME_DIR/content.log" 2>&1 & echo $! >"$RUNTIME_DIR/content.pid")
+(cd "$PROJECT_ROOT/apps/content-service"; nohup /bin/zsh -lc 'set -a; source .env; source ../web/.env; set +a; exec ../../.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 18760' >"$RUNTIME_DIR/content.log" 2>&1 & echo $! >"$RUNTIME_DIR/content.pid")
 info "启动 template-service"
-(cd "$PROJECT_ROOT/apps/template-service" && nohup /bin/zsh -lc 'set -a; source ../web/.env; set +a; exec ../../.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 18761' >"$RUNTIME_DIR/template.log" 2>&1 & echo $! >"$RUNTIME_DIR/template.pid")
+(cd "$PROJECT_ROOT/apps/template-service"; nohup /bin/zsh -lc 'set -a; source ../web/.env; set +a; exec ../../.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 18761' >"$RUNTIME_DIR/template.log" 2>&1 & echo $! >"$RUNTIME_DIR/template.pid")
 wait_http content-service http://127.0.0.1:18760/health
 wait_http template-service http://127.0.0.1:18761/health
 
@@ -41,8 +41,8 @@ info "同步模板种子数据"
 (cd "$PROJECT_ROOT/apps/web" && npm run prisma:seed >/dev/null)
 
 info "启动 worker 与 Web"
-(cd "$PROJECT_ROOT/apps/web" && nohup npm run worker >"$RUNTIME_DIR/worker.log" 2>&1 & echo $! >"$RUNTIME_DIR/worker.pid")
-(cd "$PROJECT_ROOT/apps/web" && nohup npm run dev >"$RUNTIME_DIR/web.log" 2>&1 & echo $! >"$RUNTIME_DIR/web.pid")
+(cd "$PROJECT_ROOT/apps/web"; nohup npm run worker >"$RUNTIME_DIR/worker.log" 2>&1 & echo $! >"$RUNTIME_DIR/worker.pid")
+(cd "$PROJECT_ROOT/apps/web"; nohup env PORT=3000 NODE_ENV=development npm run dev >"$RUNTIME_DIR/web.log" 2>&1 & echo $! >"$RUNTIME_DIR/web.pid")
 wait_http Web http://127.0.0.1:3000/
 
 "$SCRIPT_DIR/dev-status.sh"
