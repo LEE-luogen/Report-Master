@@ -34,6 +34,20 @@ _JSON_SCHEMA_RESPONSE_FORMAT = "json_schema"
 _JSON_OBJECT_RESPONSE_FORMAT = "json_object"
 _MAX_SCHEMA_REPAIR_ATTEMPTS = 2
 
+# Error codes emitted from the streaming draft generator.
+AUTHORITATIVE_META_INVALID = "AUTHORITATIVE_META_INVALID"
+AI_OUTPUT_SCHEMA_INVALID = "AI_OUTPUT_SCHEMA_INVALID"
+AI_OUTPUT_REPAIR_EXHAUSTED = "AI_OUTPUT_REPAIR_EXHAUSTED"
+AI_PROVIDER_FAILED = "AI_PROVIDER_FAILED"
+
+
+class DraftGenerationError(ValueError):
+    """Structured exception for draft generation failures."""
+
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(message)
+
 JSON_OUTPUT_SKELETON = {
     "meta": {
         "theme": "string",
@@ -380,9 +394,9 @@ def _build_kangcai_json_prompt(
         f"主题：{theme}\n"
         f"期望的 question_analysis 键（严格集合）：{qrefs}\n"
         f"每题 category_labels 数量要求：{category_requirements}\n\n"
-        "字段长度：overview 120-220；background 恰好两段，每段 120-240；objectives 3-5 条，每条 30-100；\n"
-        "intro 50-120；category_labels 每项 2-12 字且不重复；\n"
-        "insights 3-4 段，每段 60-160，至少两段含真实数据或概括量化词（近七成等）。\n"
+        "字段长度：overview 120-300；background 恰好两段，每段 100-320；objectives 3-5 条，每条 20-140；\n"
+        "intro 40-160；category_labels 每项 2-12 字且不重复；\n"
+        "insights 3-4 段，每段 50-220，至少两段含真实数据或概括量化词（近七成等）。\n"
         "只输出 JSON，不要任何说明文字。"
     )
 
@@ -458,24 +472,34 @@ def _is_response_format_unsupported(exc: Exception) -> bool:
     return "response_format" in msg or "json_schema" in msg or "json mode" in msg or "unsupported" in msg
 
 
-def _create_chat_completion(client: Any, **kwargs: Any) -> Any:
+def _create_chat_completion(
+    client: Any,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Call the LLM and return the response plus the actual response_format used."""
     if kwargs.get("stream"):
-        return client.chat.completions.create(
+        resp = client.chat.completions.create(
             **kwargs,
             response_format=_response_format_json_object(),
         )
+        setattr(resp, "__kangcai_response_format__", _JSON_OBJECT_RESPONSE_FORMAT)
+        return resp
     try:
-        return client.chat.completions.create(
+        resp = client.chat.completions.create(
             **kwargs,
             response_format=_response_format_json_schema(),
         )
+        setattr(resp, "__kangcai_response_format__", _JSON_SCHEMA_RESPONSE_FORMAT)
+        return resp
     except Exception as exc:
         if not _is_response_format_unsupported(exc):
             raise
-        return client.chat.completions.create(
+        resp = client.chat.completions.create(
             **kwargs,
             response_format=_response_format_json_object(),
         )
+        setattr(resp, "__kangcai_response_format__", _JSON_OBJECT_RESPONSE_FORMAT)
+        return resp
 
 
 def _extract_message_content(resp: Any) -> str:
@@ -576,7 +600,23 @@ def kangcai_v2_stream_draft(
     model = os.environ.get("OPENAI_MODEL", "deepseek-v4-pro")
 
     if not theme:
-        raise ValueError("theme is required for Kangcai v2 draft generation")
+        raise DraftGenerationError(AI_OUTPUT_SCHEMA_INVALID, "theme is required for Kangcai v2 draft generation")
+
+    # ── 权威字段校验：缺失时直接失败，不得调用 AI ──
+    _meta_missing: list[str] = []
+    if not product or not str(product).strip():
+        _meta_missing.append("product")
+    if not region or not str(region).strip():
+        _meta_missing.append("region")
+    if not survey_period or not str(survey_period).strip():
+        _meta_missing.append("survey_period")
+    if sample_size is None or (isinstance(sample_size, int) and sample_size < 1):
+        _meta_missing.append("valid_count")
+    if _meta_missing:
+        raise DraftGenerationError(
+            AUTHORITATIVE_META_INVALID,
+            f"缺失或无效字段: {', '.join(_meta_missing)}",
+        )
 
     authoritative_meta = _authoritative_meta(
         theme=theme,
@@ -600,7 +640,7 @@ def kangcai_v2_stream_draft(
     try:
         from openai import OpenAI
     except ImportError as exc:
-        raise ValueError("openai Python 包未安装：pip install openai") from exc
+        raise DraftGenerationError(AI_PROVIDER_FAILED, "openai Python 包未安装：pip install openai") from exc
 
     client = OpenAI(api_key=api_key, base_url=base_url)
 
@@ -617,27 +657,37 @@ def kangcai_v2_stream_draft(
             stream=False,
         )
     except Exception as exc:
-        raise ValueError(f"OpenAI API 调用失败: {exc}") from exc
+        raise DraftGenerationError(AI_PROVIDER_FAILED, f"OpenAI API 调用失败: {exc}") from exc
 
     raw = _extract_message_content(resp).strip()
     if not raw:
-        raise ValueError("OpenAI 响应为空，无可用 JSON 草稿")
+        raise DraftGenerationError(AI_PROVIDER_FAILED, "OpenAI 响应为空，无可用 JSON 草稿")
+    response_format_used = getattr(resp, "__kangcai_response_format__", _JSON_SCHEMA_RESPONSE_FORMAT)
     yield ("unvalidated_delta", raw)
 
     last_raw = raw
-    last_errors: list[dict] = []
     for attempt in range(_MAX_SCHEMA_REPAIR_ATTEMPTS + 1):
+        audit_result = "invalid"
         try:
             parsed = _parse_json_draft(last_raw)
         except PreflightError as exc:
-            last_errors = [
+            errors = [
                 {"path": e.get("location", "draft.content"), "message": e.get("message", str(e))}
                 for e in exc.result.get("errors", [])
                 if isinstance(e, dict)
             ] or [{"path": "draft.content", "message": str(exc)}]
         else:
-            last_errors = _collect_validation_errors(parsed, authoritative_meta)
-            if not last_errors:
+            errors = _collect_validation_errors(parsed, authoritative_meta)
+            if not errors:
+                yield ("diagnostic", {
+                    "type": "schema_validation_result",
+                    "attempt": attempt,
+                    "error_count": 0,
+                    "errors": [],
+                    "model": model,
+                    "response_format": response_format_used,
+                    "result": "valid",
+                })
                 completed = _validate_completed_draft(
                     parsed,
                     questionnaire=questionnaire,
@@ -646,18 +696,53 @@ def kangcai_v2_stream_draft(
                 yield ("completed", completed)
                 return
 
-        if attempt >= _MAX_SCHEMA_REPAIR_ATTEMPTS:
-            raise ValueError(_format_schema_failure(last_errors))
+        # 每次输出校验后发送统一诊断事件，保证原文和错误同编号对应
+        yield ("diagnostic", {
+            "type": "schema_validation_result",
+            "attempt": attempt,
+            "error_count": len(errors),
+            "errors": errors,
+            "model": model,
+            "response_format": response_format_used,
+            "result": audit_result,
+        })
 
-        last_raw = _repair_json_draft(
+        # ── 错误分类：server_controlled 字段直接失败，不进入 AI 修复 ──
+        _SERVER_CONTROLLED_PREFIXES = (
+            "meta/valid_count",
+            "meta/region",
+            "meta/product",
+            "meta/survey_period",
+            "meta/service_provider",
+        )
+        server_errors = [
+            e for e in errors
+            if any(e.get("path", "").startswith(p) for p in _SERVER_CONTROLLED_PREFIXES)
+        ]
+        if server_errors:
+            raise DraftGenerationError(
+                AUTHORITATIVE_META_INVALID,
+                "服务端权威字段校验失败: "
+                + "; ".join(f"{e['path']}: {e['message']}" for e in server_errors),
+            )
+
+        if attempt >= _MAX_SCHEMA_REPAIR_ATTEMPTS:
+            raise DraftGenerationError(
+                AI_OUTPUT_REPAIR_EXHAUSTED,
+                _format_schema_failure(errors),
+            )
+
+        resp = _repair_json_draft(
             client,
             model=model,
             invalid_json=last_raw,
-            errors=last_errors,
+            errors=errors,
             original_system_prompt=system_prompt,
             original_user_prompt=user_prompt,
         )
-        yield ("diagnostic", {"type": "schema_repair_attempted", "attempt": attempt + 1, "error_count": len(last_errors)})
+        response_format_used = getattr(resp, "__kangcai_response_format__", _JSON_SCHEMA_RESPONSE_FORMAT)
+        last_raw = _extract_message_content(resp)
+        yield ("unvalidated_delta", last_raw)
 
 
 def kangcai_v2_generate_draft(
@@ -684,7 +769,7 @@ def kangcai_v2_generate_draft(
         if kind == "completed":
             final = payload  # type: ignore[assignment]
     if final is None:
-        raise ValueError("kangcai_v2_stream_draft did not emit completed")
+        raise DraftGenerationError(AI_OUTPUT_SCHEMA_INVALID, "kangcai_v2_stream_draft did not emit completed")
     return final
 
 

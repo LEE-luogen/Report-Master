@@ -1501,6 +1501,46 @@ class PipelineTest(unittest.TestCase):
         self.assertNotIn("从共性特征看", paragraph)
         self.assertTrue(is_complete_analysis(paragraph))
 
+    def test_render_from_template_passes_with_max_allowed_lengths(self) -> None:
+        """Fix-JLK length limits remain unchanged from spec; this test verifies
+        that content at the allowed upper bounds still renders and validates.
+        """
+        with tempfile.TemporaryDirectory() as temp_dir:
+            report_content = Path(temp_dir) / "content.md"
+            base_md = sample_markdown()
+            analysis_md = result_analysis_markdown(efficacy_questionnaire())
+            # Truncate each analysis paragraph to the allowed max.
+            padded_lines = []
+            for line in analysis_md.split("\n"):
+                if line and not line.startswith("#") and len(line) > MAX_ANALYSIS_CHARS:
+                    padded_lines.append(line[:MAX_ANALYSIS_CHARS])
+                else:
+                    padded_lines.append(line)
+            padded_analysis = "\n".join(padded_lines)
+            report_content.write_text(
+                base_md.replace(analysis_md, padded_analysis),
+                encoding="utf-8",
+            )
+            meta, content = parse_markdown_content(report_content)
+            payload = build_payload(
+                efficacy_questionnaire(),
+                meta,
+                content,
+                Namespace(
+                    product=None,
+                    region=None,
+                    time=None,
+                    attachment_name=None,
+                    survey_period=None,
+                    sample_size=None,
+                    valid_count=None,
+                    disclaimer_unit=None,
+                ),
+            )
+            output_docx = Path(temp_dir) / "max_length_rendered.docx"
+            TemplateRenderer(Path(payload["meta"]["template_doc"]), payload).render(output_docx)
+            validate_docx(output_docx, payload)
+
     def test_expression_opening_style_library_rotates_stably(self) -> None:
         self.assertGreaterEqual(len(OPENING_STYLE_LIBRARY), 15)
         options = [

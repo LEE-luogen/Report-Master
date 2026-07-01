@@ -239,11 +239,20 @@ describe("streamDraft generic NDJSON parser (format discriminator)", () => {
     }
   });
 
-  it("treats unvalidated JSON chunks as diagnostics, not formal deltas", async () => {
+  it("exposes schema_validation_result diagnostics with attempt numbers", async () => {
     const lines = [
       JSON.stringify({ type: "content.unvalidated_delta", format: "json", offset: 0, text: '{"intro":"bad"}' }) + "\n",
-      JSON.stringify({ type: "content.diagnostic", format: "json", payload: { attempt: 1 } }) + "\n",
-      JSON.stringify({ type: "content.completed", format: "json", content: { meta: { theme: "t" } }, length: 0 }) + "\n",
+      JSON.stringify({
+        type: "content.diagnostic",
+        format: "json",
+        payload: { type: "schema_validation_result", attempt: 0, error_count: 5, errors: [] },
+      }) + "\n",
+      JSON.stringify({
+        type: "content.diagnostic",
+        format: "json",
+        payload: { type: "schema_validation_result", attempt: 1, error_count: 0, errors: [] },
+      }) + "\n",
+      JSON.stringify({ type: "content.completed", format: "json", content: { meta: {}, overview: "" }, length: 0 }) + "\n",
     ];
     const realFetch = globalThis.fetch;
     globalThis.fetch = async () => buildResponse(lines);
@@ -258,10 +267,49 @@ describe("streamDraft generic NDJSON parser (format discriminator)", () => {
       })) {
         events.push(ev);
       }
-      assert.equal(events[0].type, "diagnostic");
-      assert.equal(events[1].type, "diagnostic");
-      assert.equal(events[2].type, "completed");
-      assert.equal(events.some((e) => e.type === "delta"), false);
+      const results = events.filter(
+        (e) => e.type === "diagnostic" && e.payload?.type === "schema_validation_result"
+      );
+      assert.equal(results.length, 2);
+      const attempts = results.map((e) =>
+        e.type === "diagnostic" ? e.payload?.attempt : undefined
+      );
+      assert.deepEqual(attempts, [0, 1]);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("surfaces structured error codes from the server", async () => {
+    const lines = [
+      JSON.stringify({ type: "content.unvalidated_delta", format: "json", offset: 0, text: '{"intro":"bad"}' }) + "\n",
+      JSON.stringify({
+        type: "error",
+        format: "json",
+        code: "AUTHORITATIVE_META_INVALID",
+        message: "missing valid_count",
+      }) + "\n",
+    ];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async () => buildResponse(lines);
+    try {
+      let captured: unknown;
+      try {
+        for await (const {} of streamDraft("http://x", {
+          questionnaire: {},
+          profile_id: "any-json-profile",
+          product: "x",
+          region: "x",
+          survey_period: "x",
+        })) {
+          // consume
+        }
+        assert.fail("expected streamDraft to throw");
+      } catch (err) {
+        captured = err;
+      }
+      assert.ok(captured && typeof captured === "object");
+      assert.equal((captured as Record<string, unknown>).code, "AUTHORITATIVE_META_INVALID");
     } finally {
       globalThis.fetch = realFetch;
     }

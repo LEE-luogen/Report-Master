@@ -61,6 +61,7 @@ from scripts.error_codes import ErrorCode as ErrorCodeClass, ErrorSeverity, get_
 from scripts.profile_registry import get_producer, get_preflight, get_profile, list_profiles  # noqa: E402
 import profiles.fix_jlk.producer  # noqa: E402 — triggers profile registration
 import profiles.kangcai.producer_v2  # noqa: E402 — register kangcai v2 (default)
+from profiles.kangcai.producer_v2 import DraftGenerationError  # noqa: E402
 
 
 logger = logging.getLogger("content_service")
@@ -1233,9 +1234,17 @@ async def generate_draft_stream(request: Request, body: GenerateDraftRequest) ->
                             f"{len(text)},"
                             + '"content":' + text + "}\n"
                         )
+            except DraftGenerationError as exc:
+                yield (
+                    '{"type":"error","format":"json","code":"'
+                    + _json_dumps_str(exc.code).strip('"')
+                    + '","message":'
+                    + _json_dumps_str(str(exc))
+                    + "}\n"
+                )
             except ValueError as exc:
                 yield (
-                    '{"type":"error","format":"json","code":"CONTENT_GENERATION_FAILED","message":'
+                    '{"type":"error","format":"json","code":"AI_OUTPUT_SCHEMA_INVALID","message":'
                     + _json_dumps_str(str(exc))
                     + "}\n"
                 )
