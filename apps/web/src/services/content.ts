@@ -75,6 +75,13 @@ export interface ParsedQuestionnaire {
   sheet?: string;
   question_count: number;
   questions: QuestionnaireItem[];
+  sample_size_detection?: {
+    status: "consistent" | "variable" | "missing";
+    detected_value: number | null;
+    totals: number[];
+    questions_with_total: number;
+    questions_without_total: number;
+  };
 }
 
 export async function parseQuestionnaire(

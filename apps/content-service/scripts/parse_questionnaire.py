@@ -86,11 +86,52 @@ def parse_sheet(path: Path) -> dict:
             }
         )
         row += 3
+    # 统计每题 total 的分布，用于前端样本数提醒（不覆盖用户输入）
+    totals_info = _summarize_totals(questions)
+
     return {
         "source_file": str(path),
         "sheet": ws.title,
         "question_count": len(questions),
+        "sample_size_detection": totals_info,
         "questions": questions,
+    }
+
+
+def _summarize_totals(questions: list[dict]) -> dict:
+    totals = []
+    for q in questions:
+        total = q.get("total")
+        if total is not None:
+            try:
+                totals.append(int(float(total)))
+            except (TypeError, ValueError):
+                pass
+
+    if not totals:
+        return {"status": "missing", "detected_value": None, "totals": [], "questions_with_total": 0, "questions_without_total": len(questions)}
+
+    unique_totals = sorted(set(totals))
+    questions_with_total = len(totals)
+    questions_without_total = len(questions) - questions_with_total
+
+    if len(unique_totals) == 1:
+        status = "consistent"
+    elif max(unique_totals) - min(unique_totals) <= max(1, min(unique_totals) * 0.05):
+        status = "consistent"
+    else:
+        status = "variable"
+
+    # 当存在异常大或异常小的离群值时标记为需核对
+    if len(unique_totals) > 1 and (max(unique_totals) > min(unique_totals) * 1.5):
+        status = "variable"
+
+    return {
+        "status": status,
+        "detected_value": unique_totals[0] if status == "consistent" and unique_totals else None,
+        "totals": unique_totals,
+        "questions_with_total": questions_with_total,
+        "questions_without_total": questions_without_total,
     }
 
 

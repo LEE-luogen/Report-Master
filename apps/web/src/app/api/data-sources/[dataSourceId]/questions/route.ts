@@ -67,7 +67,13 @@ export async function GET(
         questionCount: parsed.question_count ?? null,
       },
     });
-    return ok({ questionnaire: parsed }, requestId);
+    return ok(
+      {
+        questionnaire: parsed,
+        sample_size_detection: parsed.sample_size_detection,
+      },
+      requestId,
+    );
   } catch (error) {
     await updateDataSourceParseStatus(dataSourceId, "failed");
     if (error instanceof ContentServiceError) {

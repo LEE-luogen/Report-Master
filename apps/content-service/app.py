@@ -784,7 +784,13 @@ async def parse_questionnaire(
     data.pop("source_file", None)
     return JSONResponse(
         status_code=200,
-        content={"data": {"questionnaire": data}, "request_id": request_id},
+        content={
+            "data": {
+                "questionnaire": data,
+                "sample_size_detection": data.get("sample_size_detection"),
+            },
+            "request_id": request_id,
+        },
     )
 
 

@@ -76,6 +76,14 @@ interface QuestionItem {
   total?: string | number | null;
 }
 
+interface SampleSizeDetection {
+  status: "consistent" | "variable" | "missing" | "invalid";
+  detected_value: number | null;
+  totals: number[];
+  questions_with_total: number;
+  questions_without_total: number;
+}
+
 // 行政区划（保留与原版一致）
 const REGION_OPTIONS = [
   "北京市", "天津市", "上海市", "重庆市",
@@ -147,6 +155,7 @@ interface DraftPayloadV2 {
   dataSourceName: string | null;
   selectedQuestionNumbers: number[];
   templateVersionId: string;
+  validCount: string;
 }
 
 function readDraft(): DraftPayloadV2 | null {
@@ -219,9 +228,11 @@ export default function NewReportWizard() {
   const [dataSourceId, setDataSourceId] = useState<string | null>(null);
   const [dataSourceName, setDataSourceName] = useState<string | null>(null);
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
+  const [sampleSizeDetection, setSampleSizeDetection] = useState<SampleSizeDetection | null>(null);
   const [loadingQuestions, setLoadingQuestions] = useState(false);
   const [selectedQuestionNumbers, setSelectedQuestionNumbers] = useState<number[]>([]);
   const [serviceUnit, setServiceUnit] = useState("北京玖麟空科技有限公司");
+  const [validCount, setValidCount] = useState("");
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [replaceFlash, setReplaceFlash] = useState<number | null>(null);
@@ -248,6 +259,17 @@ export default function NewReportWizard() {
 
   const questionMaxItems = questionStepDef?.max_items ?? 2;
   const questionMinItems = questionStepDef?.min_items ?? 2;
+
+  // 从 required_inputs 中提取额外的整数输入（如 valid_count），动态渲染
+  const extraIntegerInputs = useMemo(
+    () =>
+      (requirements?.required_inputs ?? []).filter(
+        (ri) => ri.type === "integer" && ri.required,
+      ),
+    [requirements],
+  );
+
+  const validCountRequired = extraIntegerInputs.some((i) => i.key === "valid_count");
 
   // ─── 拉取 requirements ───
   const fetchRequirements = useCallback(
@@ -292,10 +314,12 @@ export default function NewReportWizard() {
       }
       const list: QuestionItem[] = data.data?.questionnaire?.questions ?? [];
       setQuestions(list);
+      setSampleSizeDetection(data.data?.sample_size_detection ?? null);
       setSelectedQuestionNumbers(list.slice(0, questionMaxItems).map((q) => q.number));
     } catch (err) {
       setError(err instanceof Error ? err.message : "问卷解析失败");
       setQuestions([]);
+      setSampleSizeDetection(null);
       setSelectedQuestionNumbers([]);
     } finally {
       setLoadingQuestions(false);
@@ -313,6 +337,7 @@ export default function NewReportWizard() {
       setSurveyStart(draft.surveyStart ?? "");
       setSurveyEnd(draft.surveyEnd ?? "");
       if (draft.serviceUnit) setServiceUnit(draft.serviceUnit);
+      if (draft.validCount) setValidCount(draft.validCount);
       setDataSourceId(draft.dataSourceId ?? null);
       setDataSourceName(draft.dataSourceName ?? null);
       setTemplateVersionId(draft.templateVersionId ?? "");
@@ -480,6 +505,7 @@ export default function NewReportWizard() {
       dataSourceName,
       selectedQuestionNumbers,
       templateVersionId,
+      validCount,
     };
     const handle = window.setTimeout(() => {
       if (isDraftMeaningful(payload)) {
@@ -501,6 +527,7 @@ export default function NewReportWizard() {
     dataSourceName,
     selectedQuestionNumbers,
     templateVersionId,
+    validCount,
   ]);
 
   // ─── 派生数据 ───
@@ -532,6 +559,7 @@ export default function NewReportWizard() {
       setSurveyStart("");
       setSurveyEnd("");
       setServiceUnit("北京玖麟空科技有限公司");
+      setValidCount("");
       setDataSourceId(null);
       setDataSourceName(null);
       setQuestions([]);
@@ -617,6 +645,7 @@ export default function NewReportWizard() {
           region,
           survey_period: surveyPeriod,
           service_unit: serviceUnit,
+          ...(validCount ? { valid_count: Number(validCount) } : {}),
         },
       };
 
@@ -650,6 +679,7 @@ export default function NewReportWizard() {
     surveyPeriod,
     selectedQuestionNumbers,
     serviceUnit,
+    validCount,
     questionStepDef,
     router,
   ]);
@@ -665,6 +695,7 @@ export default function NewReportWizard() {
     setSurveyStart("");
     setSurveyEnd("");
     setServiceUnit("北京玖麟空科技有限公司");
+    setValidCount("");
     setDataSourceId(null);
     setDataSourceName(null);
     setQuestions([]);
@@ -684,10 +715,17 @@ export default function NewReportWizard() {
     switch (currentStepKey) {
       case "template":
         return Boolean(templateVersionId) && !loadingRequirements && !requirementsError;
-      case "basic":
-        return Boolean(
+      case "basic": {
+        const basicValid = Boolean(
           themeId && productId && region && surveyStart && surveyEnd && surveyStart <= surveyEnd,
         );
+        if (!basicValid) return false;
+        if (validCountRequired) {
+          const n = Number(validCount);
+          if (!validCount || !Number.isInteger(n) || n < 1) return false;
+        }
+        return true;
+      }
       case "source":
         return Boolean(dataSourceId) && !loadingQuestions && questions.length > 0;
       case "confirm":
@@ -728,6 +766,9 @@ export default function NewReportWizard() {
       ["问卷", dataSourceName || "-"],
       ["服务商", serviceUnit || "-"],
     );
+    if (validCountRequired && validCount) {
+      rows.push(["有效样本数", validCount]);
+    }
     return rows;
   }, [
     selectedTemplate,
@@ -739,6 +780,8 @@ export default function NewReportWizard() {
     surveyPeriod,
     dataSourceName,
     serviceUnit,
+    validCount,
+    validCountRequired,
   ]);
 
   return (
@@ -813,6 +856,9 @@ export default function NewReportWizard() {
               setSurveyEnd={setSurveyEnd}
               serviceUnit={serviceUnit}
               setServiceUnit={setServiceUnit}
+              extraIntegerInputs={extraIntegerInputs}
+              validCount={validCount}
+              setValidCount={setValidCount}
             />
           )}
 
@@ -822,6 +868,7 @@ export default function NewReportWizard() {
               status={uploadStatus}
               filename={dataSourceName}
               questions={questions}
+              sampleSizeDetection={sampleSizeDetection}
               onUpload={handleFileUpload}
               onReset={() => {
                 setDataSourceId(null);
@@ -894,6 +941,9 @@ export default function NewReportWizard() {
                     ]
                   : []),
                 ["服务商", serviceUnit || undefined],
+                ...(validCountRequired
+                  ? [["有效样本数", validCount || undefined] as [string, React.ReactNode | undefined]]
+                  : []),
               ]}
             />
           </div>
@@ -1051,6 +1101,9 @@ function Step1Basic({
   setSurveyEnd,
   serviceUnit,
   setServiceUnit,
+  extraIntegerInputs,
+  validCount,
+  setValidCount,
 }: {
   options: Options | null;
   productId: string;
@@ -1066,6 +1119,9 @@ function Step1Basic({
   setSurveyEnd: (v: string) => void;
   serviceUnit: string;
   setServiceUnit: (v: string) => void;
+  extraIntegerInputs: Array<{ key: string; type: string; required: boolean; minimum?: number }>;
+  validCount: string;
+  setValidCount: (v: string) => void;
 }) {
   const dateInvalid = Boolean(surveyStart && surveyEnd && surveyStart > surveyEnd);
   return (
@@ -1156,6 +1212,35 @@ function Step1Basic({
           onChange={(e) => setServiceUnit(e.target.value)}
         />
       </FormField>
+
+      {/* 动态整数输入（如有效样本数）— 来自 Profile required_inputs */}
+      {extraIntegerInputs.map((input) => {
+        if (input.key === "valid_count") {
+          const numVal = Number(validCount);
+          const invalid = validCount !== "" && (!Number.isInteger(numVal) || numVal < (input.minimum ?? 1));
+          return (
+            <FormField
+              key={input.key}
+              label="有效样本数"
+              htmlFor="valid-count"
+              required
+              error={invalid ? `必须为大于等于 ${input.minimum ?? 1} 的整数` : undefined}
+            >
+              <TextInput
+                id="valid-count"
+                type="number"
+                min={input.minimum ?? 1}
+                step={1}
+                value={validCount}
+                onChange={(e) => setValidCount(e.target.value)}
+                placeholder="请输入有效样本数"
+                invalid={invalid}
+              />
+            </FormField>
+          );
+        }
+        return null;
+      })}
     </div>
   );
 }
@@ -1165,6 +1250,7 @@ function Step2Upload({
   status,
   filename,
   questions,
+  sampleSizeDetection,
   onUpload,
   onReset,
   uploadError,
@@ -1173,6 +1259,13 @@ function Step2Upload({
   status: UploadStatus;
   filename: string | null;
   questions: QuestionItem[];
+  sampleSizeDetection: {
+    status: "consistent" | "variable" | "missing" | "invalid";
+    detected_value: number | null;
+    totals: number[];
+    questions_with_total: number;
+    questions_without_total: number;
+  } | null;
   onUpload: (f: File) => void;
   onReset: () => void;
   uploadError: string | null;
@@ -1217,6 +1310,43 @@ function Step2Upload({
           <Button variant="ghost" size="sm" onClick={onReset}>
             重新上传
           </Button>
+        </div>
+      )}
+
+      {/* 样本数检测提示 */}
+      {status === "success" && sampleSizeDetection && (
+        <div
+          className={cn(
+            "flex items-start gap-3 rounded-lg border px-4 py-3 text-sm",
+            sampleSizeDetection.status === "consistent"
+              ? "border-[var(--brand-soft)] bg-[var(--brand-soft)]/50 text-[var(--ink)]"
+              : sampleSizeDetection.status === "variable"
+                ? "border-[var(--warn-soft)] bg-[var(--warn-soft)]/50 text-[var(--ink)]"
+                : "border-[var(--border)] bg-[var(--canvas)] text-[var(--ink-3)]",
+          )}
+        >
+          <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          <div>
+            {sampleSizeDetection.status === "consistent" && sampleSizeDetection.detected_value != null && (
+              <p>
+                已检测到问卷每题的样本数一致，均为{" "}
+                <strong>{sampleSizeDetection.detected_value}</strong>。
+                请在下一步填写"有效样本数"时与此值保持一致。
+              </p>
+            )}
+            {sampleSizeDetection.status === "variable" && (
+              <p>
+                <strong>⚠ 注意：</strong>
+                问卷中各题的总计值不一致（{sampleSizeDetection.totals.join("、")}
+                ）。请在下一步填写"有效样本数"时手动填入正确值。
+              </p>
+            )}
+            {sampleSizeDetection.status === "missing" && (
+              <p>
+                未在问卷中检测到总计列数据。请在下一步手动填写"有效样本数"。
+              </p>
+            )}
+          </div>
         </div>
       )}
 
