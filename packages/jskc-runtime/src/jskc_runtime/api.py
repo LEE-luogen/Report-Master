@@ -37,6 +37,21 @@ PROFILE_VERSION = "2.0.0"
 CONTENT_SCHEMA = "jiangsu-kangcai-content-v2"
 RENDERER_ID = "kangcai-docx-v2"
 ENVELOPE_CONTRACT = "report-content-envelope-v1"
+PRESENTATION_CONTRACT = {
+    "top_level_sections": [
+        "报告概述",
+        "调研基本信息",
+        "样本统计与关键分析",
+        "总结",
+    ],
+    "summary_sections": [
+        "总体评价",
+        "核心优势",
+        "存在不足",
+        "针对性建议",
+        "未来展望",
+    ],
+}
 
 
 # ---------------------------------------------------------------------------
@@ -138,6 +153,7 @@ def build_envelope(
         "content_schema": CONTENT_SCHEMA,
         "renderer_id": RENDERER_ID,
         "runtime_version": RUNTIME_VERSION,
+        "presentation_contract": deepcopy(PRESENTATION_CONTRACT),
         "meta": {
             "product": meta.get("product", ""),
             "brand": meta.get("brand", ""),

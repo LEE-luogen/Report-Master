@@ -11,6 +11,7 @@ Both are loaded lazily so importing ``jskc_runtime`` does not pay the
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
 
@@ -27,6 +28,11 @@ def _load_schema(path: str) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def load_report_content_input_schema() -> dict:
+    """Return a defensive copy of the canonical AI draft input schema."""
+    return deepcopy(_load_schema(str(INPUT_SCHEMA_PATH)))
+
+
 def _validator(schema: dict):
     # Imported here to keep ``import jskc_runtime`` cheap.
     from jsonschema import Draft202012Validator
@@ -35,7 +41,7 @@ def _validator(schema: dict):
 
 def _format_errors(errors) -> list[dict]:
     out: list[dict] = []
-    for err in errors:
+    for err in sorted(errors, key=lambda e: list(e.absolute_path)):
         path = list(err.absolute_path)
         out.append({
             "path": "/".join(str(p) for p in path) or "$",

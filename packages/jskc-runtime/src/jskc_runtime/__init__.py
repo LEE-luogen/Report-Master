@@ -14,6 +14,7 @@ __all__ = [
     "TEMPLATE_PATH",
     "INTEGRITY_MANIFEST_PATH",
     "RUNTIME_VERSION",
+    "PRESENTATION_CONTRACT",
     "build_envelope",
     "render_validated",
 ]
@@ -28,4 +29,4 @@ RUNTIME_VERSION = "2.0.0"
 # Public API re-exports kept lazy-free so callers can do
 # ``from jskc_runtime import build_envelope`` without paying the import
 # cost of python-docx unless they actually render.
-from .api import build_envelope, render_validated  # noqa: E402
+from .api import PRESENTATION_CONTRACT, build_envelope, render_validated  # noqa: E402
