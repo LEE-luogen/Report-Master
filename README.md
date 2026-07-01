@@ -49,7 +49,7 @@ Web (Next.js 编排) ── BullMQ ── Worker
 6. 占位符靠稳定字段路径绑定，禁止依靠自然语言标题。
 7. 所有 schema 版本化，破坏性变更升版本。
 
-完整规则见 `/Users/lee/本地/Obsidian Vault/个人学习/报告大师规范.md`。
+完整开发规则与 Vibe Coding 防错清单见 [`AGENTS.md`](AGENTS.md)。
 # 本地开发环境
 
 从仓库根目录使用以下唯一入口：
