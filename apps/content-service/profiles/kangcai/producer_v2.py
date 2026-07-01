@@ -20,6 +20,7 @@ from jskc_runtime.errors import (
     PayloadIntegrityError,
     ThemeNotFoundError,
 )
+from jskc_runtime.quality_policy import QUALITY_RANGES
 from jskc_runtime.schema_validation import (
     load_report_content_input_schema,
     validate_report_content_input,
@@ -351,6 +352,13 @@ def _questionnaire_prompt_data(questionnaire: dict) -> dict[str, Any]:
     }
 
 
+
+def _format_range(r: tuple) -> str:
+    """Format a (lo, hi) range: 'lo' when equal, else 'lo–hi'."""
+    lo, hi = r
+    return str(lo) if lo == hi else f"{lo}–{hi}"
+
+
 def _build_kangcai_json_prompt(
     questionnaire: dict,
     *,
@@ -361,7 +369,12 @@ def _build_kangcai_json_prompt(
     valid_count: int | None,
     service_provider: str,
 ) -> tuple[str, str]:
-    """Return (system_prompt, user_prompt) tuple."""
+    """Return (system_prompt, user_prompt) tuple.
+
+    Quality ranges derive from the canonical QUALITY_RANGES (SSOT).
+    They are *advisory* — content below or above the suggested range
+    will trigger a review warning but will NOT block report generation.
+    """
     lib = load_library()
     theme_obj = find_theme(lib, theme)
     qrefs = [q["question_ref"] for q in theme_obj["questions"]]
@@ -374,6 +387,27 @@ def _build_kangcai_json_prompt(
     }
     skeleton = json.dumps(JSON_OUTPUT_SKELETON, ensure_ascii=False, indent=2)
 
+    # Derive advisory ranges from canonical quality policy (SSOT)
+    ov_r = _format_range(QUALITY_RANGES["overview"])
+    bg_r = _format_range(QUALITY_RANGES["background_para"])
+    obj_r = _format_range(QUALITY_RANGES["objective"])
+    obj_c = _format_range(QUALITY_RANGES["objectives_count"])
+    intro_r = _format_range(QUALITY_RANGES["question_intro"])
+    cat_r = _format_range(QUALITY_RANGES["category_label"])
+    ins_r = _format_range(QUALITY_RANGES["insight"])
+    ins_c = _format_range(QUALITY_RANGES["insights_count"])
+
+    quality_section = (
+        "内容质量建议范围（不达标不会阻止报告生成，但会触发人工复核标记）：\n"
+        f"- overview: {ov_r} 字\n"
+        f"- background: 每段 {bg_r} 字\n"
+        f"- objectives: {obj_c} 条，每条 {obj_r} 字\n"
+        f"- intro（每道题）: {intro_r} 字\n"
+        f"- category_labels（每项）: {cat_r} 字且不重复\n"
+        f"- insights（每道题 {ins_c} 段）: 每段 {ins_r} 字\n"
+        "- insights 建议至少 2 段含真实数据或概括量化词（近七成等）"
+    )
+
     system = (
         "你是江苏康彩患者问卷分析报告的内容草稿生成器。你的输出必须是合法 JSON，"
         "并严格符合运行时 report-content-input.schema.json 的约束。\n\n"
@@ -385,7 +419,7 @@ def _build_kangcai_json_prompt(
         "- meta 是对象；服务端会覆盖 theme/product/region/survey_period/valid_count/service_provider，仍须按结构输出。\n"
         "- background/objectives/insights 都是字符串数组。\n"
         "- 每道题必须包含 intro/category_labels/insights。\n"
-        "- strengths/gaps/recommendations/outlook 都是对象数组，不是字符串；必须分别满足最少数量：strengths 至少3项，gaps 至少2项，recommendations 至少3项，outlook 至少3项。\n"
+        "- strengths/gaps/recommendations/outlook 都是对象数组，不是字符串。\n"
         "- strengths/gaps/outlook 数组元素必须是 {title, body}。\n"
         "- recommendations 数组元素必须是 {title, actions}，actions 是字符串数组。\n"
         "- question_analysis 键必须与主题库 question_ref 精确一致，不得增加、删除、改名或重排。\n\n"
@@ -394,9 +428,9 @@ def _build_kangcai_json_prompt(
         f"主题：{theme}\n"
         f"期望的 question_analysis 键（严格集合）：{qrefs}\n"
         f"每题 category_labels 数量要求：{category_requirements}\n\n"
-        "字段长度：overview 120-300；background 恰好两段，每段 100-320；objectives 3-5 条，每条 20-140；\n"
-        "intro 40-160；category_labels 每项 2-12 字且不重复；\n"
-        "insights 3-4 段，每段 50-220，至少两段含真实数据或概括量化词（近七成等）。\n"
+        f"{quality_section}\n\n"
+        "【写完后自行检查】尽量让 intro 和 insights 达到建议字数。"
+        "如果某段内容较短，尝试补充分析细节使其更充实，但不要求精确达到字数。\n"
         "只输出 JSON，不要任何说明文字。"
     )
 
@@ -426,7 +460,40 @@ def _build_repair_prompt(
     original_user_prompt: str,
 ) -> tuple[str, str]:
     skeleton = json.dumps(JSON_OUTPUT_SKELETON, ensure_ascii=False, indent=2)
-    error_lines = "\n".join(f"- {e.get('path') or e.get('location')}: {e.get('message')}" for e in errors)
+
+    # Classify errors using canonical validator field (not natural-language parsing).
+    # minLength errors get targeted expansion guidance; all other errors pass through as-is.
+    length_errors: list[str] = []
+    other_errors: list[str] = []
+    for e in errors:
+        path = str(e.get("path") or e.get("location", ""))
+        msg = str(e.get("message", ""))
+        validator = str(e.get("validator", ""))
+        if validator == "minLength":
+            min_len = e.get("validator_value")
+            if min_len is not None and isinstance(min_len, (int, float)) and int(min_len) > 0:
+                length_errors.append(
+                    f"- {path}: 当前内容未达到最小 {int(min_len)} 字要求。"
+                    f"请根据问卷数据补充分析细节使其达标（≥{int(min_len)} 字）。"
+                )
+            else:
+                # validator_value missing or zero — fall back to original message
+                length_errors.append(f"- {path}: {msg}")
+        else:
+            other_errors.append(f"- {path}: {msg}")
+
+    length_section = ""
+    if length_errors:
+        length_section = (
+            "\n\n以下字段内容未达到 schema 最小长度，必须扩充（补充分析细节或数据解读，"
+            "不得填充无意义文字，不得删减原有内容）：\n"
+            + "\n".join(length_errors)
+        )
+
+    # Build error list: each error appears exactly once.
+    # Length errors are already in length_section; error section lists remaining errors.
+    error_section = "完整错误列表：\n" + ("\n".join(other_errors) if other_errors else "（无其他错误）")
+
     system = (
         "你是 JSON Schema 修复器。只修复给定 JSON，使其严格符合运行时 report-content-input.schema.json。\n"
         "不得放宽 Schema，不得删除必填字段，不得把错误字符串机械包装成数组；必须根据问卷上下文补足合规正文。\n"
@@ -439,11 +506,12 @@ def _build_repair_prompt(
         f"{skeleton}\n\n"
         "再次强调：顶层只能有 meta/overview/background/objectives/question_analysis/summary；禁止顶层 intro；"
         "每道题必须有 intro/category_labels/insights；summary 四类列表必须是对象数组。"
+        f"{length_section}\n\n"
+        f"{error_section}"
     )
     user = json.dumps(
         {
             "invalid_json": invalid_json,
-            "schema_errors": error_lines,
             "original_questionnaire_context": json.loads(original_user_prompt),
             "original_generation_rules": original_system_prompt,
         },
@@ -732,16 +800,14 @@ def kangcai_v2_stream_draft(
                 _format_schema_failure(errors),
             )
 
-        resp = _repair_json_draft(
+        last_raw = _repair_json_draft(
             client,
             model=model,
             invalid_json=last_raw,
             errors=errors,
             original_system_prompt=system_prompt,
             original_user_prompt=user_prompt,
-        )
-        response_format_used = getattr(resp, "__kangcai_response_format__", _JSON_SCHEMA_RESPONSE_FORMAT)
-        last_raw = _extract_message_content(resp)
+        ).strip()
         yield ("unvalidated_delta", last_raw)
 
 

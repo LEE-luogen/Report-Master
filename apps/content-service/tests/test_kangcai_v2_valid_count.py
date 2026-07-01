@@ -371,31 +371,26 @@ class SystemPromptSchemaDrivenTests(unittest.TestCase):
         )
         return system
 
-    def test_system_prompt_contains_schema_derived_lengths(self):
-        """Prompt numbers must match the live schema, not hand-written constants."""
-        from jskc_runtime.schema_validation import load_report_content_input_schema
-        schema = load_report_content_input_schema()
-        # Read minLength from schema
-        ov_len = schema["properties"]["overview"]["minLength"]
-        intro_len = schema["properties"]["question_analysis"]["patternProperties"]["^q\\d{2}$"] \
-            ["properties"]["intro"]["minLength"]
-        ins_len = schema["properties"]["question_analysis"]["patternProperties"]["^q\\d{2}$"] \
-            ["properties"]["insights"]["items"]["minLength"]
+    def test_system_prompt_contains_quality_ranges(self):
+        """Prompt numbers must match the canonical QUALITY_RANGES, not schema."""
+        from jskc_runtime.quality_policy import QUALITY_RANGES
+        ov_lo, ov_hi = QUALITY_RANGES["overview"]
 
         system = self._system_prompt()
-        self.assertIn(str(ov_len), system, f"overview minLength {ov_len} should appear in prompt")
-        self.assertIn(str(intro_len), system, f"intro minLength {intro_len} should appear in prompt")
-        self.assertIn(str(ins_len), system, f"insights minLength {ins_len} should appear in prompt")
+        self.assertIn(str(ov_lo), system, f"overview lo={ov_lo} should appear in prompt")
+        self.assertIn(str(ov_hi), system, f"overview hi={ov_hi} should appear in prompt")
+        self.assertIn("建议范围", system, "should say '建议范围' not '硬性约束'")
 
-    def test_system_prompt_uses_reach_minimum_language(self):
-        """Use '达到最小字数' semantics, not '超过'."""
+    def test_system_prompt_uses_advisory_language(self):
+        """Use '建议字数' not '达到最小字数' — quality is advisory."""
         system = self._system_prompt()
-        self.assertIn("达到最小字数", system)
+        self.assertIn("建议字数", system)
+        self.assertNotIn("达到最小字数", system)
 
-    def test_system_prompt_has_length_section(self):
+    def test_system_prompt_has_quality_section(self):
         system = self._system_prompt()
-        self.assertIn("字段长度硬性约束", system)
-        self.assertIn("Schema 强制校验", system)
+        self.assertIn("内容质量建议范围", system)
+        self.assertIn("不会阻止报告生成", system)
 
     def test_system_prompt_covers_all_required_fields(self):
         """Must mention: overview, background, objectives, intro, category_labels, insights."""
@@ -444,7 +439,7 @@ class RetryBehaviorTests(unittest.TestCase):
         def fake_repair(client, *, model, invalid_json, errors,
                         original_system_prompt, original_user_prompt):
             repair_calls[0] += 1
-            if repair_calls[0] < 3:
+            if repair_calls[0] < 2:
                 return '{"overview":"still too short"}'
             return valid_json
 
@@ -462,7 +457,7 @@ class RetryBehaviorTests(unittest.TestCase):
                 theme=self.master_theme,
             ))
 
-        # 3rd repair succeeded (repair_calls = 3 = _MAX_SCHEMA_REPAIR_ATTEMPTS)
+        # 2nd repair succeeded (repair_calls = _MAX_SCHEMA_REPAIR_ATTEMPTS)
         self.assertEqual(repair_calls[0], kc._MAX_SCHEMA_REPAIR_ATTEMPTS,
                          f"expected {kc._MAX_SCHEMA_REPAIR_ATTEMPTS} repair calls, got {repair_calls[0]}")
         # Should emit completed
