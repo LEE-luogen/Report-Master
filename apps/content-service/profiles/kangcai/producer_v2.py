@@ -1,46 +1,66 @@
 """Kangcai v2 producer — thin adapter over jskc_runtime.
 
-This module replaces the v1 mechanical producer (dim_size=5, default
-insights, six-section Markdown prompt). It contains **no** business
-logic: every transformation lives in :mod:`jskc_runtime`. The only
-responsibilities here are:
-
-  1. Validate the AI draft body against
-     ``report-content-input.schema.json``.
-  2. Strip Markdown code fences and parse JSON.
-  3. Merge platform-supplied overrides (theme/product/region/
-     survey_period/valid_count/service_provider). Brand comes from the
-     theme library; AI is forbidden from supplying it.
-  4. Call :func:`jskc_runtime.build_envelope`.
-  5. Map runtime exceptions to stable HTTP codes via the
-     ``PreflightError`` contract used by ``app.py``.
-
-The v2 producer registers under the same ``profile_id`` as v1 but with
-an explicit ``profile_version="2.0.0"``. The legacy registry key
-remains keyed by ``profile_id`` only; downstream callers that need to
-disambiguate use :func:`get_profile_versioned`.
+This module validates AI JSON drafts against the runtime-owned schema,
+injects platform-owned metadata, and builds the runtime envelope. The JSON
+LLM path uses structured output when available, falls back to JSON Mode,
+and performs bounded schema-repair retries without relaxing validation.
 """
 from __future__ import annotations
 
 import json
 import re
+from copy import deepcopy
 from typing import Any, Iterator
 
 from jskc_runtime import build_envelope
-from jskc_runtime.api import CONTENT_SCHEMA, PROFILE_ID, PROFILE_VERSION, RENDERER_ID
+from jskc_runtime.api import CONTENT_SCHEMA, PROFILE_ID, PROFILE_VERSION
 from jskc_runtime.errors import (
     ContentPreflightError,
     JskcRuntimeError,
     PayloadIntegrityError,
     ThemeNotFoundError,
 )
-from jskc_runtime.schema_validation import validate_report_content_input
+from jskc_runtime.schema_validation import (
+    load_report_content_input_schema,
+    validate_report_content_input,
+)
 from jskc_runtime.theme_library import find_theme, load_library
 
 from scripts.build_payload import PreflightError
 from scripts.profile_registry import ProfileEntry, register_profile
 
 DRAFT_FORMAT_MISMATCH_CODE = "DRAFT_FORMAT_MISMATCH"
+_JSON_SCHEMA_RESPONSE_FORMAT = "json_schema"
+_JSON_OBJECT_RESPONSE_FORMAT = "json_object"
+_MAX_SCHEMA_REPAIR_ATTEMPTS = 2
+
+JSON_OUTPUT_SKELETON = {
+    "meta": {
+        "theme": "string",
+        "product": "string",
+        "region": "string",
+        "survey_period": "string",
+        "valid_count": 1,
+        "service_provider": "string",
+    },
+    "overview": "string",
+    "background": ["string", "string"],
+    "objectives": ["string", "string", "string"],
+    "question_analysis": {
+        "q01": {
+            "intro": "string",
+            "category_labels": ["string"],
+            "insights": ["string", "string", "string"],
+        }
+    },
+    "summary": {
+        "overall": "string",
+        "strengths": [{"title": "string", "body": "string"}],
+        "gaps": [{"title": "string", "body": "string"}],
+        "recommendations": [{"title": "string", "actions": ["string"]}],
+        "outlook": [{"title": "string", "body": "string"}],
+    },
+}
 
 
 # ---------------------------------------------------------------------------
@@ -49,7 +69,6 @@ def _strip_json_fence(text: str) -> str:
     if not text:
         return text
     s = text.strip()
-    # ```json ... ```
     if s.startswith("```"):
         s = re.sub(r"^```[a-zA-Z]*\n?", "", s)
         if s.endswith("```"):
@@ -58,7 +77,7 @@ def _strip_json_fence(text: str) -> str:
 
 
 def _parse_json_draft(draft_body: Any) -> dict:
-    """Accept either a dict (already-parsed) or a string (raw JSON, possibly fenced)."""
+    """Accept either a dict or a raw JSON string, possibly fenced."""
     if isinstance(draft_body, dict):
         return draft_body
     if not isinstance(draft_body, str):
@@ -75,18 +94,11 @@ def _parse_json_draft(draft_body: Any) -> dict:
         )
     cleaned = _strip_json_fence(draft_body)
     try:
-        return json.loads(cleaned)
+        parsed = json.loads(cleaned)
     except json.JSONDecodeError as exc:
         raise PreflightError(
             [f"failed to parse JSON draft: {exc.msg}"],
-            {
-                "errors": [
-                    {
-                        "location": "draft.content",
-                        "message": str(exc),
-                    }
-                ]
-            },
+            {"errors": [{"location": "draft.content", "message": str(exc)}]},
             errors_structured=[
                 {
                     "code": "VALIDATION_ERROR",
@@ -95,14 +107,19 @@ def _parse_json_draft(draft_body: Any) -> dict:
                 }
             ],
         )
+    if not isinstance(parsed, dict):
+        raise PreflightError(
+            ["draft.content must be a JSON object"],
+            {"errors": [{"location": "draft.content", "message": "draft.content must be a JSON object"}]},
+            errors_structured=[
+                {"code": "VALIDATION_ERROR", "field": "draft.content", "message": "draft.content must be a JSON object"}
+            ],
+        )
+    return parsed
 
 
 def _normalize_questionnaire(questionnaire: dict[str, Any]) -> dict[str, Any]:
-    """Normalize wire-format questionnaire into jskc_runtime convention.
-
-    Converts the wire format (``question`` field, numeric ``number``) into the
-    jskc_runtime convention (``text`` field, ``q01``-style ``ref``).
-    """
+    """Normalize wire-format questionnaire into jskc_runtime convention."""
     if not questionnaire:
         return {"questions": []}
     questions = []
@@ -114,22 +131,23 @@ def _normalize_questionnaire(questionnaire: dict[str, Any]) -> dict[str, Any]:
                 ref = f"q{int(number):02d}"
             except (TypeError, ValueError):
                 ref = f"q{number}"
-        normalized_q = {
-            "ref": ref,
-            "number": number,
-            "text": q.get("text") or q.get("question") or "",
-            "total": q.get("total"),
-            "options": [
-                {
-                    "label": o.get("label"),
-                    "text": o.get("text"),
-                    "count": o.get("count"),
-                    "pct": o.get("pct"),
-                }
-                for o in (q.get("options") or [])
-            ],
-        }
-        questions.append(normalized_q)
+        questions.append(
+            {
+                "ref": ref,
+                "number": number,
+                "text": q.get("text") or q.get("question") or "",
+                "total": q.get("total"),
+                "options": [
+                    {
+                        "label": o.get("label"),
+                        "text": o.get("text"),
+                        "count": o.get("count"),
+                        "pct": o.get("pct"),
+                    }
+                    for o in (q.get("options") or [])
+                ],
+            }
+        )
     return {"questions": questions}
 
 
@@ -157,6 +175,44 @@ def _runtime_errors_to_preflight(exc: JskcRuntimeError) -> PreflightError:
     )
 
 
+def _schema_errors_to_preflight(errs: list[dict]) -> PreflightError:
+    details = [{"location": e["path"], "message": e["message"]} for e in errs]
+    return PreflightError(
+        [f"{e['path']}: {e['message']}" for e in errs],
+        {"errors": details},
+        errors_structured=[
+            {"code": "CONTENT_PREFLIGHT_FAILED", "field": e["path"], "message": e["message"]}
+            for e in errs
+        ],
+    )
+
+
+def _authoritative_meta(
+    *,
+    theme: str | None,
+    product: str | None,
+    region: str | None,
+    survey_period: str | None,
+    valid_count: int | None,
+    sample_size: int | None,
+    service_unit: str | None,
+) -> dict[str, Any]:
+    return {
+        "theme": theme or "",
+        "product": product or "",
+        "region": region or "",
+        "survey_period": survey_period or "",
+        "valid_count": valid_count if valid_count is not None else sample_size,
+        "service_provider": service_unit or "江苏康彩生物科技有限公司",
+    }
+
+
+def _inject_authoritative_meta(content: dict[str, Any], authoritative_meta: dict[str, Any]) -> dict[str, Any]:
+    injected = deepcopy(content)
+    injected["meta"] = dict(authoritative_meta)
+    return injected
+
+
 # ---------------------------------------------------------------------------
 def kangcai_v2_preflight(
     meta: dict,
@@ -166,30 +222,10 @@ def kangcai_v2_preflight(
     sample_size: int | None = None,
     survey_period: str | None = None,
 ) -> dict:
-    """Lightweight pre-flight for v2 — schema check only.
-
-    Heavy semantic checks live inside :func:`jskc_runtime.build_envelope`.
-    This stub exists so that the existing ``/preflight`` endpoint still
-    answers something useful for v2 profile callers.
-    """
+    """Lightweight pre-flight for v2 — schema check only."""
     errs = validate_report_content_input(content or {})
     if errs:
-        details = [
-            {
-                "location": e["path"],
-                "message": e["message"],
-                "code": "CONTENT_PREFLIGHT_FAILED",
-            }
-            for e in errs
-        ]
-        raise PreflightError(
-            [e["message"] for e in errs],
-            {"errors": details},
-            errors_structured=[
-                {"code": "CONTENT_PREFLIGHT_FAILED", "field": e["path"], "message": e["message"]}
-                for e in errs
-            ],
-        )
+        raise _schema_errors_to_preflight(errs)
     return {"status": "passed", "errors": [], "checks": [], "warnings": []}
 
 
@@ -200,42 +236,7 @@ def generate_kangcai_v2_envelope(
     content: dict[str, Any],
     **kwargs: Any,
 ) -> dict[str, Any]:
-    """Generate the v2 envelope from a parsed JSON draft.
-
-    Parameters
-    ----------
-    questionnaire
-        Already-parsed questionnaire (the routes adapt the wire format).
-    meta
-        Markdown frontmatter dict — only used to seed defaults. Kangcai
-        v2 expects ``content["meta"]`` to be the authoritative AI meta.
-    content
-        AI-supplied JSON draft (already a dict).
-    kwargs
-        Platform overrides: ``product``, ``region``, ``survey_period``,
-        ``sample_size`` (alias for valid_count), ``service_unit`` (alias
-        for service_provider), ``theme``.
-    """
-    # Schema validation up front.
-    errs = validate_report_content_input(content or {})
-    if errs:
-        raise PreflightError(
-            [e["message"] for e in errs],
-            {
-                "errors": [
-                    {"location": e["path"], "message": e["message"]} for e in errs
-                ]
-            },
-            errors_structured=[
-                {
-                    "code": "CONTENT_PREFLIGHT_FAILED",
-                    "field": e["path"],
-                    "message": e["message"],
-                }
-                for e in errs
-            ],
-        )
-
+    """Generate the v2 envelope from a parsed JSON draft."""
     overrides: dict[str, Any] = {}
     if kwargs.get("theme"):
         overrides["theme"] = kwargs["theme"]
@@ -245,7 +246,6 @@ def generate_kangcai_v2_envelope(
         overrides["region"] = kwargs["region"]
     if kwargs.get("survey_period"):
         overrides["survey_period"] = kwargs["survey_period"]
-    # The platform passes valid_count via sample_size for legacy reasons.
     if kwargs.get("valid_count") is not None:
         overrides["valid_count"] = kwargs["valid_count"]
     elif kwargs.get("sample_size") is not None:
@@ -253,11 +253,7 @@ def generate_kangcai_v2_envelope(
     if kwargs.get("service_unit"):
         overrides["service_provider"] = kwargs["service_unit"]
 
-    theme_name = (
-        overrides.get("theme")
-        or content.get("meta", {}).get("theme")
-        or meta.get("theme")
-    )
+    theme_name = overrides.get("theme") or meta.get("theme")
     if not theme_name:
         raise PreflightError(
             ["theme name is required"],
@@ -267,12 +263,24 @@ def generate_kangcai_v2_envelope(
             ],
         )
 
-    # Normalise wire-format questionnaire (uses ``question`` field) into the
-    # jskc_runtime convention (``text`` field, q01-style refs).
-    normalized_quest = _normalize_questionnaire(questionnaire)
+    authoritative_meta = _authoritative_meta(
+        theme=theme_name,
+        product=overrides.get("product") or meta.get("product"),
+        region=overrides.get("region") or meta.get("region"),
+        survey_period=overrides.get("survey_period") or meta.get("survey_period"),
+        valid_count=overrides.get("valid_count"),
+        sample_size=kwargs.get("sample_size"),
+        service_unit=overrides.get("service_provider") or meta.get("service_provider"),
+    )
+    content = _inject_authoritative_meta(content or {}, authoritative_meta)
 
+    errs = validate_report_content_input(content)
+    if errs:
+        raise _schema_errors_to_preflight(errs)
+
+    normalized_quest = _normalize_questionnaire(questionnaire)
     try:
-        envelope = build_envelope(
+        return build_envelope(
             questionnaire=normalized_quest,
             report_content=content,
             theme_name=theme_name,
@@ -285,15 +293,8 @@ def generate_kangcai_v2_envelope(
     except PayloadIntegrityError as exc:
         raise _runtime_errors_to_preflight(exc) from exc
 
-    return envelope
-
 
 # ---------------------------------------------------------------------------
-# Markdown rejection: Kangcai v2 must NOT accept Markdown drafts. The
-# legacy markdown_generator slot is filled with a generator that fails
-# fast so the worker / routes show a clear error if v1 callers stay
-# attached to v2.
-
 def _markdown_rejected(*args: Any, **kwargs: Any) -> str:
     raise PreflightError(
         ["Kangcai v2 does not accept Markdown drafts; use draft_format=json"],
@@ -314,10 +315,27 @@ def _markdown_stream_rejected(*args: Any, **kwargs: Any) -> Iterator[tuple[str, 
 
 
 # ---------------------------------------------------------------------------
-# JSON draft generator: build an LLM-driven generator that emits a
-# strict JSON object. For environments without OPENAI credentials the
-# generator surfaces a clear error so callers can fall back to manual
-# draft entry.
+def _questionnaire_prompt_data(questionnaire: dict) -> dict[str, Any]:
+    return {
+        "questions": [
+            {
+                "number": q.get("number"),
+                "text": q.get("text") or q.get("question"),
+                "total": q.get("total"),
+                "options": [
+                    {
+                        "label": o.get("label"),
+                        "text": o.get("text"),
+                        "count": o.get("count"),
+                        "pct": o.get("pct"),
+                    }
+                    for o in q.get("options", [])
+                ],
+            }
+            for q in questionnaire.get("questions", [])
+        ]
+    }
+
 
 def _build_kangcai_json_prompt(
     questionnaire: dict,
@@ -333,43 +351,44 @@ def _build_kangcai_json_prompt(
     lib = load_library()
     theme_obj = find_theme(lib, theme)
     qrefs = [q["question_ref"] for q in theme_obj["questions"]]
-    questionnaire_dump = json.dumps(
-        {
-            "questions": [
-                {
-                    "number": q.get("number"),
-                    "text": q.get("text") or q.get("question"),
-                    "total": q.get("total"),
-                    "options": [
-                        {"label": o.get("label"), "text": o.get("text"), "count": o.get("count"), "pct": o.get("pct")}
-                        for o in q.get("options", [])
-                    ],
-                }
-                for q in questionnaire.get("questions", [])
-            ]
-        },
-        ensure_ascii=False,
-    )
+    category_requirements = {
+        q["question_ref"]: {
+            "source_question_number": q.get("source_question_number"),
+            "category_count": len(q.get("options", []) or []),
+        }
+        for q in theme_obj["questions"]
+    }
+    skeleton = json.dumps(JSON_OUTPUT_SKELETON, ensure_ascii=False, indent=2)
 
     system = (
         "你是江苏康彩患者问卷分析报告的内容草稿生成器。你的输出必须是合法 JSON，"
-        "并严格符合 report-content-input.schema.json 的约束。\n\n"
-        "**严格禁止输出**：\n"
-        "- 维度、题号、题干、选项文本、选项人数、百分比结构（这些由主题库与问卷决定，不允许 AI 生成）。\n"
-        "- Markdown 围栏、解释性文字、YAML frontmatter。\n"
-        "- 题目顺序不得修改。\n\n"
-        f"**主题**：{theme}\n"
-        f"**期望的 question_analysis 键**（严格集合）：{qrefs}\n\n"
-        "**字段长度**：overview 120-220；background 恰好两段，每段 120-240；objectives 3-5 条，每条 30-100；\n"
-        "intro 50-120；category_labels 数量等于该题选项数，每项 2-12 字且不重复；\n"
+        "并严格符合运行时 report-content-input.schema.json 的约束。\n\n"
+        "必须输出且只能输出以下六个顶层字段：meta、overview、background、objectives、question_analysis、summary。\n"
+        "严格禁止顶层 intro，严格禁止任何 Schema 未定义的顶层字段。\n\n"
+        "JSON 结构骨架如下。不得复制示例文案，只允许复制结构：\n"
+        f"{skeleton}\n\n"
+        "字段类型要求：\n"
+        "- meta 是对象；服务端会覆盖 theme/product/region/survey_period/valid_count/service_provider，仍须按结构输出。\n"
+        "- background/objectives/insights 都是字符串数组。\n"
+        "- 每道题必须包含 intro/category_labels/insights。\n"
+        "- strengths/gaps/recommendations/outlook 都是对象数组，不是字符串；必须分别满足最少数量：strengths 至少3项，gaps 至少2项，recommendations 至少3项，outlook 至少3项。\n"
+        "- strengths/gaps/outlook 数组元素必须是 {title, body}。\n"
+        "- recommendations 数组元素必须是 {title, actions}，actions 是字符串数组。\n"
+        "- question_analysis 键必须与主题库 question_ref 精确一致，不得增加、删除、改名或重排。\n\n"
+        "严格禁止输出维度、题号、题干、选项文本、选项人数、百分比结构；这些由主题库与问卷决定。\n"
+        "严格禁止 Markdown 围栏、解释性文字、YAML frontmatter。\n\n"
+        f"主题：{theme}\n"
+        f"期望的 question_analysis 键（严格集合）：{qrefs}\n"
+        f"每题 category_labels 数量要求：{category_requirements}\n\n"
+        "字段长度：overview 120-220；background 恰好两段，每段 120-240；objectives 3-5 条，每条 30-100；\n"
+        "intro 50-120；category_labels 每项 2-12 字且不重复；\n"
         "insights 3-4 段，每段 60-160，至少两段含真实数据或概括量化词（近七成等）。\n"
-        "summary 必须为 {overall, strengths, gaps, recommendations, outlook} 五段结构化对象。\n\n"
         "只输出 JSON，不要任何说明文字。"
     )
 
     user = json.dumps(
         {
-            "meta": {
+            "server_controlled_meta": {
                 "theme": theme,
                 "product": product,
                 "region": region,
@@ -377,12 +396,160 @@ def _build_kangcai_json_prompt(
                 "valid_count": valid_count,
                 "service_provider": service_provider,
             },
-            "questionnaire": json.loads(questionnaire_dump),
-            "instructions": "请按主题库 question_ref 顺序生成 question_analysis。",
+            "questionnaire": _questionnaire_prompt_data(questionnaire),
+            "instructions": "请按主题库 question_ref 顺序生成 question_analysis；不得复制骨架示例文案。",
         },
         ensure_ascii=False,
     )
     return system, user
+
+
+def _build_repair_prompt(
+    *,
+    invalid_json: str,
+    errors: list[dict],
+    original_system_prompt: str,
+    original_user_prompt: str,
+) -> tuple[str, str]:
+    skeleton = json.dumps(JSON_OUTPUT_SKELETON, ensure_ascii=False, indent=2)
+    error_lines = "\n".join(f"- {e.get('path') or e.get('location')}: {e.get('message')}" for e in errors)
+    system = (
+        "你是 JSON Schema 修复器。只修复给定 JSON，使其严格符合运行时 report-content-input.schema.json。\n"
+        "不得放宽 Schema，不得删除必填字段，不得把错误字符串机械包装成数组；必须根据问卷上下文补足合规正文。\n"
+        "修复后只能输出 JSON 对象，不能输出 Markdown 或说明。\n"
+        "每次调用必须返回完整 Schema JSON，不能只返回补丁或局部字段；禁止顶层 insights、顶层 intro。\n"
+        "必须保持以下准确类型：background/objectives/insights 是字符串数组；summary.strengths/gaps/recommendations/outlook 是对象数组。\n"
+        "必须满足 Schema 最少数量：strengths 至少3项，gaps 至少2项，recommendations 至少3项，outlook 至少3项。\n"
+        "如果原始 JSON 把 background 写成单个字符串，必须拆分为数组；如果 summary 四类字段是字符串，必须改写成对象数组并补足 title/body 或 title/actions。\n\n"
+        "正确 JSON 骨架如下（只复制结构，不复制示例文案）：\n"
+        f"{skeleton}\n\n"
+        "再次强调：顶层只能有 meta/overview/background/objectives/question_analysis/summary；禁止顶层 intro；"
+        "每道题必须有 intro/category_labels/insights；summary 四类列表必须是对象数组。"
+    )
+    user = json.dumps(
+        {
+            "invalid_json": invalid_json,
+            "schema_errors": error_lines,
+            "original_questionnaire_context": json.loads(original_user_prompt),
+            "original_generation_rules": original_system_prompt,
+        },
+        ensure_ascii=False,
+    )
+    return system, user
+
+
+def _response_format_json_schema() -> dict[str, Any]:
+    return {
+        "type": _JSON_SCHEMA_RESPONSE_FORMAT,
+        "json_schema": {
+            "name": "kangcai_report_content_input",
+            "strict": True,
+            "schema": load_report_content_input_schema(),
+        },
+    }
+
+
+def _response_format_json_object() -> dict[str, str]:
+    return {"type": _JSON_OBJECT_RESPONSE_FORMAT}
+
+
+def _is_response_format_unsupported(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return "response_format" in msg or "json_schema" in msg or "json mode" in msg or "unsupported" in msg
+
+
+def _create_chat_completion(client: Any, **kwargs: Any) -> Any:
+    if kwargs.get("stream"):
+        return client.chat.completions.create(
+            **kwargs,
+            response_format=_response_format_json_object(),
+        )
+    try:
+        return client.chat.completions.create(
+            **kwargs,
+            response_format=_response_format_json_schema(),
+        )
+    except Exception as exc:
+        if not _is_response_format_unsupported(exc):
+            raise
+        return client.chat.completions.create(
+            **kwargs,
+            response_format=_response_format_json_object(),
+        )
+
+
+def _extract_message_content(resp: Any) -> str:
+    choices = getattr(resp, "choices", None) or []
+    if not choices:
+        return ""
+    message = getattr(choices[0], "message", None)
+    content = getattr(message, "content", "") if message is not None else ""
+    return content or ""
+
+
+def _validate_completed_draft(
+    parsed: dict[str, Any],
+    *,
+    questionnaire: dict[str, Any],
+    authoritative_meta: dict[str, Any],
+) -> dict[str, Any]:
+    content = _inject_authoritative_meta(parsed, authoritative_meta)
+    errs = validate_report_content_input(content)
+    if errs:
+        raise ValueError(_format_schema_failure(errs))
+    generate_kangcai_v2_envelope(
+        questionnaire,
+        {},
+        content,
+        theme=authoritative_meta["theme"],
+        product=authoritative_meta["product"],
+        region=authoritative_meta["region"],
+        survey_period=authoritative_meta["survey_period"],
+        sample_size=authoritative_meta["valid_count"],
+        service_unit=authoritative_meta["service_provider"],
+    )
+    return content
+
+
+def _format_schema_failure(errs: list[dict]) -> str:
+    all_errors = "; ".join(f"{e['path']}: {e['message']}" for e in errs)
+    return (
+        f"AI returned JSON failed schema validation: {len(errs)} error(s); "
+        f"first: {errs[0]['path']}: {errs[0]['message']}; all: {all_errors}"
+    )
+
+
+def _collect_validation_errors(parsed: dict[str, Any], authoritative_meta: dict[str, Any]) -> list[dict]:
+    return validate_report_content_input(_inject_authoritative_meta(parsed, authoritative_meta))
+
+
+def _repair_json_draft(
+    client: Any,
+    *,
+    model: str,
+    invalid_json: str,
+    errors: list[dict],
+    original_system_prompt: str,
+    original_user_prompt: str,
+) -> str:
+    system_prompt, user_prompt = _build_repair_prompt(
+        invalid_json=invalid_json,
+        errors=errors,
+        original_system_prompt=original_system_prompt,
+        original_user_prompt=original_user_prompt,
+    )
+    resp = _create_chat_completion(
+        client,
+        model=model,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        temperature=0,
+        max_tokens=16000,
+        stream=False,
+    )
+    return _extract_message_content(resp)
 
 
 def kangcai_v2_stream_draft(
@@ -398,11 +565,9 @@ def kangcai_v2_stream_draft(
 ) -> Iterator[tuple[str, Any]]:
     """Stream a JSON draft from the LLM.
 
-    Yields ``("delta", str)`` for each raw chunk, then exactly one
-    ``("completed", dict)`` with the parsed + schema-validated JSON.
-
-    If the LLM is unavailable, the iterator raises ``ValueError`` so the
-    HTTP layer can surface ``CONTENT_GENERATION_FAILED``.
+    Raw model chunks are emitted as ``unvalidated_delta`` diagnostics only.
+    A formal ``completed`` event is emitted only after parse, schema
+    validation, runtime preflight and envelope build all pass.
     """
     import os
 
@@ -413,6 +578,15 @@ def kangcai_v2_stream_draft(
     if not theme:
         raise ValueError("theme is required for Kangcai v2 draft generation")
 
+    authoritative_meta = _authoritative_meta(
+        theme=theme,
+        product=product or "",
+        region=region or "",
+        survey_period=survey_period or "",
+        valid_count=None,
+        sample_size=sample_size,
+        service_unit=service_unit,
+    )
     system_prompt, user_prompt = _build_kangcai_json_prompt(
         questionnaire,
         theme=theme,
@@ -431,7 +605,8 @@ def kangcai_v2_stream_draft(
     client = OpenAI(api_key=api_key, base_url=base_url)
 
     try:
-        stream = client.chat.completions.create(
+        resp = _create_chat_completion(
+            client,
             model=model,
             messages=[
                 {"role": "system", "content": system_prompt},
@@ -439,38 +614,50 @@ def kangcai_v2_stream_draft(
             ],
             temperature=0.2,
             max_tokens=16000,
-            stream=True,
+            stream=False,
         )
     except Exception as exc:
         raise ValueError(f"OpenAI API 调用失败: {exc}") from exc
 
-    raw_chunks: list[str] = []
-    for event in stream:
-        try:
-            choices = getattr(event, "choices", None) or []
-            if not choices:
-                continue
-            delta = getattr(choices[0], "delta", None)
-            text = getattr(delta, "content", None) if delta is not None else None
-            if text:
-                raw_chunks.append(text)
-                yield ("delta", text)
-        except Exception:
-            continue
-
-    raw = "".join(raw_chunks).strip()
+    raw = _extract_message_content(resp).strip()
     if not raw:
-        raise ValueError("OpenAI 流式响应为空，无可用 JSON 草稿")
+        raise ValueError("OpenAI 响应为空，无可用 JSON 草稿")
+    yield ("unvalidated_delta", raw)
 
-    parsed = _parse_json_draft(raw)
-    # Strict schema validation — fail loudly, never silently fill defaults.
-    errs = validate_report_content_input(parsed)
-    if errs:
-        raise ValueError(
-            f"AI returned JSON failed schema validation: {len(errs)} error(s); "
-            f"first: {errs[0]['path']}: {errs[0]['message']}"
+    last_raw = raw
+    last_errors: list[dict] = []
+    for attempt in range(_MAX_SCHEMA_REPAIR_ATTEMPTS + 1):
+        try:
+            parsed = _parse_json_draft(last_raw)
+        except PreflightError as exc:
+            last_errors = [
+                {"path": e.get("location", "draft.content"), "message": e.get("message", str(e))}
+                for e in exc.result.get("errors", [])
+                if isinstance(e, dict)
+            ] or [{"path": "draft.content", "message": str(exc)}]
+        else:
+            last_errors = _collect_validation_errors(parsed, authoritative_meta)
+            if not last_errors:
+                completed = _validate_completed_draft(
+                    parsed,
+                    questionnaire=questionnaire,
+                    authoritative_meta=authoritative_meta,
+                )
+                yield ("completed", completed)
+                return
+
+        if attempt >= _MAX_SCHEMA_REPAIR_ATTEMPTS:
+            raise ValueError(_format_schema_failure(last_errors))
+
+        last_raw = _repair_json_draft(
+            client,
+            model=model,
+            invalid_json=last_raw,
+            errors=last_errors,
+            original_system_prompt=system_prompt,
+            original_user_prompt=user_prompt,
         )
-    yield ("completed", parsed)
+        yield ("diagnostic", {"type": "schema_repair_attempted", "attempt": attempt + 1, "error_count": len(last_errors)})
 
 
 def kangcai_v2_generate_draft(
@@ -502,11 +689,6 @@ def kangcai_v2_generate_draft(
 
 
 # ---------------------------------------------------------------------------
-# Register the v2 profile as the default. The versioned index keeps v1
-# and v2 distinguishable. v1 producer still loads
-# (apps/content-service/profiles/kangcai/producer.py) with
-# set_default=False; Phase 10 cleanup will remove it.
-
 register_profile(
     ProfileEntry(
         profile_id=PROFILE_ID,
