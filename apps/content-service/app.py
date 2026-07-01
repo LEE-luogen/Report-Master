@@ -1160,8 +1160,10 @@ async def generate_draft_stream(request: Request, body: GenerateDraftRequest) ->
         try:
             profile = _resolve_profile_for_draft(body.profile_id, body.profile_version)
         except KeyError as exc:
+            # Profile resolution failed; format is unknown yet. Default to
+            # markdown so the NDJSON consumer has a stable discriminator.
             yield (
-                '{"type":"error","format":"' + ("json" if False else "markdown") + '","code":"VALIDATION_ERROR","message":'
+                '{"type":"error","format":"markdown","code":"VALIDATION_ERROR","message":'
                 + _json_dumps_str(str(exc))
                 + "}\n"
             )
@@ -1200,6 +1202,23 @@ async def generate_draft_stream(request: Request, body: GenerateDraftRequest) ->
                             + "}\n"
                         )
                         offset += len(chunk)
+                    elif kind == "unvalidated_delta":
+                        chunk = str(payload)
+                        yield (
+                            '{"type":"content.unvalidated_delta","format":"json","offset":'
+                            f"{offset},"
+                            + '"text":'
+                            + _json_dumps_str(chunk)
+                            + "}\n"
+                        )
+                        offset += len(chunk)
+                    elif kind == "diagnostic":
+                        import json as _json
+                        yield (
+                            '{"type":"content.diagnostic","format":"json","payload":'
+                            + _json.dumps(payload, ensure_ascii=False)
+                            + "}\n"
+                        )
                     elif kind == "completed":
                         import json as _json
                         text = _json.dumps(payload, ensure_ascii=False)
