@@ -420,9 +420,19 @@ def run_preflight(content: dict, questionnaire: dict, theme: dict) -> dict:
     _check_repeated_filler(content.get("overview", ""), "overview", warns)
     ov = content.get("overview", "") or ""
     if str(meta.get("region", "")) and meta["region"] not in ov:
-        errs.append(_err("overview", ov, "概述必须出现地区", "在概述中提及地区"))
+        warns.append(_warn(
+            "overview.region", ov,
+            f"建议明确出现地区 '{meta['region']}'",
+            "在概述中使用与元数据一致的地区全称",
+            code=WORDING_REVIEW,
+        ))
     if isinstance(vc, int) and str(vc) not in ov:
-        errs.append(_err("overview", ov, "概述必须出现样本量", "在概述中提及有效样本量"))
+        warns.append(_warn(
+            "overview.valid_count", ov,
+            f"建议明确出现有效样本量 {vc}",
+            "在概述中提及有效样本量",
+            code=QUANTIFICATION_REVIEW,
+        ))
 
     # Background
     bg = content.get("background") or []

@@ -155,6 +155,27 @@ def test_warning_content_builds_envelope():
         assert "message" in w
 
 
+def test_overview_region_wording_mismatch_warns_but_does_not_block():
+    """A correct colloquial region reference is editable wording, not a blocker."""
+    content = json.loads((FIX / "adherence-content.json").read_text(encoding="utf-8"))
+    quest = parse_sheet(FIX / "adherence-questionnaire.xlsx")
+    content["meta"]["region"] = "重庆市"
+    content["overview"] = content["overview"].replace("江苏省南京市1200名", "重庆地区1200名")
+
+    envelope = build_envelope(
+        questionnaire=quest,
+        report_content=content,
+        theme_name=content["meta"]["theme"],
+    )
+
+    assert envelope["quality"]["status"] == "review_required"
+    assert any(
+        warning["code"] == WORDING_REVIEW
+        and warning["location"] == "overview.region"
+        for warning in envelope["quality"]["warnings"]
+    )
+
+
 def test_duplicate_category_labels_warn_but_do_not_block():
     """Duplicate labels are editable quality issues, not render blockers."""
     content = json.loads((FIX / "master-content.json").read_text(encoding="utf-8"))

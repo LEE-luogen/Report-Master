@@ -230,12 +230,12 @@ class ContentContractP3Tests(unittest.TestCase):
         self.quest = parse_sheet(FIX / "master-questionnaire.xlsx")
         self.theme = find_theme(load_library(), self.content["meta"]["theme"])
 
-    def test_overview_must_mention_region(self):
+    def test_overview_without_region_requires_review(self):
         c = copy.deepcopy(self.content)
         c["overview"] = "A" * 120
         r = run_preflight(c, self.quest, self.theme)
-        self.assertFalse(r["passed"])
-        self.assertTrue(any("概述必须出现地区" in e["expected"] for e in r["errors"]))
+        self.assertTrue(r["passed"])
+        self.assertTrue(any(w["location"] == "overview.region" for w in r["warnings"]))
 
 
 class ErrorCaseGuardTests(unittest.TestCase):
