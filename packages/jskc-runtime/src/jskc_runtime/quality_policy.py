@@ -18,6 +18,7 @@ CONTENT_COUNT_REVIEW = "CONTENT_COUNT_REVIEW"
 CATEGORY_LABEL_REVIEW = "CATEGORY_LABEL_REVIEW"
 QUANTIFICATION_REVIEW = "QUANTIFICATION_REVIEW"
 WORDING_REVIEW = "WORDING_REVIEW"
+AI_NUMERIC_POLLUTION = "AI_NUMERIC_POLLUTION"
 
 # ---------------------------------------------------------------------------
 # Quality suggestion ranges (lo, hi) — advisory, not blocking

@@ -352,6 +352,31 @@ def _questionnaire_prompt_data(questionnaire: dict) -> dict[str, Any]:
     }
 
 
+def _theme_question_packages(theme: str, questionnaire: dict) -> dict[str, Any]:
+    """Return input split by question_ref so the model sees authoritative mapping.
+
+    Each package contains only the semantic context for that question_ref:
+    source question number, text, and option texts. Counts/percentages are
+    included for context but must NOT be echoed in AI output.
+    """
+    lib = load_library()
+    theme_obj = find_theme(lib, theme)
+    q_by_num = {q.get("number"): q for q in questionnaire.get("questions", [])}
+    packages: dict[str, Any] = {}
+    for tq in theme_obj.get("questions", []) or []:
+        qref = tq["question_ref"]
+        src_num = tq.get("source_question_number")
+        q = q_by_num.get(src_num, {}) if isinstance(src_num, int) else {}
+        packages[qref] = {
+            "source_question_number": src_num,
+            "analysis_title": tq.get("analysis_title"),
+            "question_text": q.get("text") or q.get("question") or tq.get("question_text"),
+            "option_texts": [o.get("text", "") for o in q.get("options", []) or []],
+            "option_counts": [o.get("count") for o in q.get("options", []) or []],
+            "option_pcts": [o.get("pct") for o in q.get("options", []) or []],
+        }
+    return packages
+
 
 def _format_range(r: tuple) -> str:
     """Format a (lo, hi) range: 'lo' when equal, else 'lo–hi'."""
@@ -396,6 +421,10 @@ def _build_kangcai_json_prompt(
     cat_r = _format_range(QUALITY_RANGES["category_label"])
     ins_r = _format_range(QUALITY_RANGES["insight"])
     ins_c = _format_range(QUALITY_RANGES["insights_count"])
+    str_c = _format_range(QUALITY_RANGES["strengths_count"])
+    gap_c = _format_range(QUALITY_RANGES["gaps_count"])
+    rec_c = _format_range(QUALITY_RANGES["recommendations_count"])
+    out_c = _format_range(QUALITY_RANGES["outlook_count"])
 
     quality_section = (
         "内容质量建议范围（不达标不会阻止报告生成，但会触发人工复核标记）：\n"
@@ -405,7 +434,11 @@ def _build_kangcai_json_prompt(
         f"- intro（每道题）: {intro_r} 字\n"
         f"- category_labels（每项）: {cat_r} 字且不重复\n"
         f"- insights（每道题 {ins_c} 段）: 每段 {ins_r} 字\n"
-        "- insights 建议至少 2 段含真实数据或概括量化词（近七成等）"
+        "- insights 建议至少 2 段含概括量化词（近七成等），禁止出现具体百分比、人数或题号\n"
+        f"- summary.strengths: {str_c} 条\n"
+        f"- summary.gaps: {gap_c} 条\n"
+        f"- summary.recommendations: {rec_c} 组（每组 title + 1-3 条 actions）\n"
+        f"- summary.outlook: {out_c} 条"
     )
 
     system = (
@@ -423,7 +456,13 @@ def _build_kangcai_json_prompt(
         "- strengths/gaps/outlook 数组元素必须是 {title, body}。\n"
         "- recommendations 数组元素必须是 {title, actions}，actions 是字符串数组。\n"
         "- question_analysis 键必须与主题库 question_ref 精确一致，不得增加、删除、改名或重排。\n\n"
-        "严格禁止输出维度、题号、题干、选项文本、选项人数、百分比结构；这些由主题库与问卷决定。\n"
+        "【事实边界】这是最高优先级规则：\n"
+        "- 主题库已权威绑定每道 question_ref 到原问卷题号、题干、选项、人数和百分比。\n"
+        "- 服务端会自动生成每道题的权威事实段（选项人数、百分比、主要分布、高低项），并直接写入最终报告。\n"
+        "- 你的 intro 和 insights 只能提供定性解释、管理判断和行动建议。\n"
+        "- 严格禁止 intro/insights 中出现具体百分比（如 32%）、具体人数（如 120人）、题号（如第3题）、选项文本原样引用。\n"
+        "- 可以使用概括性量化词，例如'近七成''超过六成''明显多数''相对较少'。\n"
+        "- 违反本规则的段落会被自动丢弃，并标记人工复核。\n\n"
         "严格禁止 Markdown 围栏、解释性文字、YAML frontmatter。\n\n"
         f"主题：{theme}\n"
         f"期望的 question_analysis 键（严格集合）：{qrefs}\n"
@@ -445,7 +484,12 @@ def _build_kangcai_json_prompt(
                 "service_provider": service_provider,
             },
             "questionnaire": _questionnaire_prompt_data(questionnaire),
-            "instructions": "请按主题库 question_ref 顺序生成 question_analysis；不得复制骨架示例文案。",
+            "question_packages": _theme_question_packages(theme, questionnaire),
+            "instructions": (
+                "请按主题库 question_ref 顺序生成 question_analysis；"
+                "每个 question_ref 对应一个输入包（question_packages）。"
+                "不得复制骨架示例文案。intro/insights 只写定性解释、判断和建议，不写具体数字。"
+            ),
         },
         ensure_ascii=False,
     )
