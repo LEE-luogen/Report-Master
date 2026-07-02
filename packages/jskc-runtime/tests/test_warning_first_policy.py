@@ -245,18 +245,36 @@ def test_blocker_content_still_rejected():
         )
 
 
-def test_fact_error_still_rejected():
-    """Fake percentage in insights must still block envelope build."""
-    from jskc_runtime.errors import ContentPreflightError
+def test_ai_numeric_pollution_becomes_review_required():
+    """Fake percentage in AI insights is dropped; envelope builds with review_required."""
+    from jskc_runtime.quality_policy import AI_NUMERIC_POLLUTION
+
     content = json.loads((FIX / "master-content.json").read_text(encoding="utf-8"))
     quest = parse_sheet(FIX / "master-questionnaire.xlsx")
 
-    # Inject a fake percentage that definitely doesn't match any real option
     ref = list(content["question_analysis"].keys())[0]
-    content["question_analysis"][ref]["insights"][0] = "根据调查，88.88%的患者表示满意。"
-    with pytest.raises(ContentPreflightError):
-        build_envelope(
-            questionnaire=quest,
-            report_content=content,
-            theme_name=content["meta"]["theme"],
-        )
+    polluted = "根据调查，88.88%的患者表示满意。"
+    content["question_analysis"][ref]["insights"][0] = polluted
+
+    envelope = build_envelope(
+        questionnaire=quest,
+        report_content=content,
+        theme_name=content["meta"]["theme"],
+    )
+    assert envelope["quality"]["status"] == "review_required"
+    warnings = envelope["quality"]["warnings"]
+    assert any(w.get("code") == AI_NUMERIC_POLLUTION for w in warnings)
+    # Polluted paragraph must have been removed from the rendered payload.
+    all_insights = " ".join(
+        ins
+        for dim in envelope["content"]["dimensions"]
+        for q in dim["questions"]
+        for ins in q.get("insights", [])
+    )
+    assert polluted not in all_insights
+    # Authoritative facts are still present.
+    assert any(
+        q.get("facts")
+        for dim in envelope["content"]["dimensions"]
+        for q in dim["questions"]
+    )

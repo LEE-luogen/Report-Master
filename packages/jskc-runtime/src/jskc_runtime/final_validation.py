@@ -87,6 +87,8 @@ def _validate_dimensions_and_tables(doc, payload: dict) -> list[dict]:
             expected.append(("q_heading", f"{q['display_number']}.{q['analysis_title']}", q))
             expected.append(("q_intro", q.get("intro", ""), q))
             expected.append(("q_table", q))
+            if q.get("facts"):
+                expected.append(("q_facts", q.get("facts"), q))
             for ins in q.get("insights", []) or []:
                 expected.append(("q_insight", ins))
 
@@ -184,6 +186,14 @@ def _validate_dimensions_and_tables(doc, payload: dict) -> list[dict]:
                         f"q_table.{q['ref']}.row[{j}]", actual, want,
                         "表格数据行与 payload 不一致",
                     ))
+        elif kind == "q_facts":
+            want, q = spec[1], spec[2]
+            got = _next_para()
+            if got != want:
+                errs.append(_err(
+                    f"q_facts.{q['ref']}", got, want,
+                    "事实段与 payload 不一致",
+                ))
         elif kind == "q_insight":
             want = spec[1]
             got = _next_para()
@@ -317,7 +327,9 @@ def validate(
 
     text = _all_text(doc)
     for forbidden in ("目录", "重点问题分析", "附件", "结算表", "免责申明"):
-        if forbidden in text:
+        # 只匹配作为独立章节标题出现的禁用词，避免误伤正文中的合法短语
+        # （例如"国家基本药物目录"）。中文字符边界用负向环视实现。
+        if re.search(rf"(?<![\u4e00-\u9fa5]){re.escape(forbidden)}(?![\u4e00-\u9fa5])", text):
             errs.append(_err(f"section.{forbidden}", "present", "absent",
                              f"删除主模板中的'{forbidden}'章节"))
 

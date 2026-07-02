@@ -21,7 +21,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .facts_generator import has_numeric_tokens
 from .quality_policy import (
+    AI_NUMERIC_POLLUTION,
     CATEGORY_LABEL_REVIEW,
     CONTENT_COUNT_REVIEW,
     CONTENT_LENGTH_REVIEW,
@@ -471,6 +473,15 @@ def run_preflight(content: dict, questionnaire: dict, theme: dict) -> dict:
         block = analysis.get(ref) or {}
         b = bindings_by_ref.get(ref)
 
+        intro = block.get("intro", "") or ""
+        if has_numeric_tokens(intro):
+            warns.append(_warn(
+                f"question_analysis.{ref}.intro", intro[:80],
+                "AI 题目引言不得包含百分比、人数或题号",
+                "删除数字，改写为定性引入；该段已被自动移除",
+                code=AI_NUMERIC_POLLUTION,
+            ))
+            block["intro"] = ""
         warns += _check_length(block.get("intro", ""), "question_intro", f"question_analysis.{ref}.intro")
         warns += _check_banned(block.get("intro", ""), f"question_analysis.{ref}.intro")
 
@@ -506,32 +517,62 @@ def run_preflight(content: dict, questionnaire: dict, theme: dict) -> dict:
                 seen.add(lab)
 
         insights = block.get("insights") or []
-        if not isinstance(insights, list) or len(insights) == 0:
+        if not isinstance(insights, list):
             errs.append(_err(
                 f"question_analysis.{ref}.insights",
-                f"len={len(insights) if isinstance(insights, list) else insights}",
-                "至少 1 段分析",
-                "补充分析内容",
+                f"type={type(insights).__name__}",
+                "字符串数组",
+                "将 insights 改为字符串数组",
             ))
-        elif b is not None:
-            warns += _check_count(len(insights), "insights_count", f"question_analysis.{ref}.insights")
-            data_paras = 0
+        else:
+            # Boundary refactor: AI interpretation must not contain numbers,
+            # percentages or question numbers. Drop polluted paragraphs and
+            # continue with review_required, because programmatic facts are
+            # authoritative and sufficient for rendering.
+            cleaned = []
+            polluted = []
             for j, ins in enumerate(insights):
-                warns += _check_length(ins, "insight", f"question_analysis.{ref}.insights[{j}]")
-                warns += _check_banned(ins, f"question_analysis.{ref}.insights[{j}]")
-                _check_repeated_filler(ins, f"question_analysis.{ref}.insights[{j}]", warns)
-                errs += _validate_citations(ins, b, f"question_analysis.{ref}.insights[{j}]")
-                if _has_data_token(ins):
-                    data_paras += 1
-            min_data = QUALITY_RANGES["insights_with_data_min"]
-            if data_paras < min_data:
+                if has_numeric_tokens(ins):
+                    polluted.append((j, ins))
+                else:
+                    cleaned.append(ins)
+            if polluted:
+                for j, ins in polluted:
+                    warns.append(_warn(
+                        f"question_analysis.{ref}.insights[{j}]", ins[:80],
+                        "AI 解释段不得包含百分比、人数或题号",
+                        "删除数字，改写为定性解释；该段已被自动移除",
+                        code=AI_NUMERIC_POLLUTION,
+                    ))
+                block["insights"] = cleaned
+                insights = cleaned
+
+            if len(insights) == 0:
                 warns.append(_warn(
                     f"question_analysis.{ref}.insights",
-                    f"含数据段数={data_paras}",
-                    f"建议至少 {min_data} 段含真实数据或概括性量化词",
-                    "在分析中加入百分比、人数或'近七成/超过六成'等概括",
+                    "len=0",
+                    "AI 未提供任何无数字解释段",
+                    "程序事实段仍将渲染；建议补充定性解释",
                     code=QUANTIFICATION_REVIEW,
                 ))
+            elif b is not None:
+                warns += _check_count(len(insights), "insights_count", f"question_analysis.{ref}.insights")
+                data_paras = 0
+                for j, ins in enumerate(insights):
+                    warns += _check_length(ins, "insight", f"question_analysis.{ref}.insights[{j}]")
+                    warns += _check_banned(ins, f"question_analysis.{ref}.insights[{j}]")
+                    _check_repeated_filler(ins, f"question_analysis.{ref}.insights[{j}]", warns)
+                    if _has_data_token(ins):
+                        data_paras += 1
+                min_data = QUALITY_RANGES["insights_with_data_min"]
+                if data_paras < min_data:
+                    warns.append(_warn(
+                        f"question_analysis.{ref}.insights",
+                        f"含数据段数={data_paras}",
+                        f"建议至少 {min_data} 段含概括性量化词",
+                        "在定性解释中加入'近七成/超过六成'等概括",
+                        code=QUANTIFICATION_REVIEW,
+                    ))
 
     # Summary
     summary = content.get("summary") or {}

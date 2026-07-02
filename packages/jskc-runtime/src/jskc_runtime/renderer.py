@@ -286,6 +286,10 @@ def render(payload: dict, template_path: Path | None = None, output_path: Path |
                 for r in q.get("rows", [])
             ]
             dim_elems.append(_clone_table_with_rows(proto["question_table"][0], header, rows))
+            # Authoritative facts are rendered before AI interpretation.
+            facts = q.get("facts", "")
+            if facts:
+                dim_elems.append(_clone_paragraph_with_text(proto["analysis_paragraph"][0], facts))
             for ins in q.get("insights", []):
                 dim_elems.append(_clone_paragraph_with_text(proto["analysis_paragraph"][0], ins))
     _render_block(body, ANCHORS["dimensions"], dim_elems)

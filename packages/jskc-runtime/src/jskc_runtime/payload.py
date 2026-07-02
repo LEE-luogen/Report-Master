@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import Any
 
 from .errors import PayloadIntegrityError
+from .facts_generator import generate_facts, validate_facts
 from .question_binding import bind
 
 
@@ -99,6 +100,14 @@ def build(content: dict, questionnaire: dict, theme: dict) -> dict:
                     "count": opt.get("count", 0),
                     "pct": opt.get("pct", ""),
                 })
+            facts = generate_facts(b)
+            fact_errs = validate_facts(facts, b)
+            if fact_errs:
+                raise PayloadIntegrityError(
+                    f"programmatic facts for {qref} contain non-authoritative numbers: "
+                    + "; ".join(e["actual"] for e in fact_errs),
+                    location=f"facts.{qref}",
+                )
             questions.append({
                 "ref": qref,
                 "display_number": tq["display_number"],
@@ -107,6 +116,7 @@ def build(content: dict, questionnaire: dict, theme: dict) -> dict:
                 "analysis_title": tq["analysis_title"],
                 "question_text": tq["question_text"],
                 "intro": ablock.get("intro", ""),
+                "facts": facts,
                 "table_header": ["分类", "评价标准", "患者人数", "占比"],
                 "rows": rows,
                 "insights": ablock.get("insights", []) or [],

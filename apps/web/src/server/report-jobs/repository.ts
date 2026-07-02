@@ -4,6 +4,7 @@ import { prisma } from "@/server/db";
 import { saveArtifact } from "@/server/storage";
 import { toPrismaJson, toPrismaJsonOptional } from "@/server/prisma-json";
 import { FINAL_STATUSES } from "@/server/report-jobs/state";
+import { buildRetryCreateInput, type RetrySourceJob } from "@/server/report-jobs/retry";
 
 export interface CreateReportJobInput {
   title: string;
@@ -260,5 +261,86 @@ export async function softDeleteReportJob(
         diagnosticsUrl: null,
       },
     });
+  });
+}
+
+/**
+ * 通过幂等 request_id 查找已存在的重试任务。
+ */
+export async function findRetryJobByRequestId(requestId: string) {
+  return prisma.reportJob.findFirst({
+    where: { retryRequestId: requestId, deletedAt: null },
+  });
+}
+
+/**
+ * 在事务内创建重试任务：重新读取来源任务、校验状态、写入新任务和两条关联事件。
+ * 唯一键冲突时查询并返回已有任务。
+ */
+export async function createRetryReportJob(
+  sourceJobId: string,
+  requestId: string,
+) {
+  // 幂等：先查是否已存在相同 requestId 的任务
+  const existing = await findRetryJobByRequestId(requestId);
+  if (existing) {
+    return { ok: true as const, job: existing, idempotent: true as const };
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const source = await tx.reportJob.findFirst({
+      where: { id: sourceJobId, deletedAt: null },
+    });
+    if (!source) {
+      return { ok: false as const, error: "SOURCE_NOT_FOUND" as const };
+    }
+
+    const sourceStatus = source.status as string;
+    const retryableStatuses = ["failed", "content_failed", "template_failed"];
+    if (!retryableStatuses.includes(sourceStatus)) {
+      return { ok: false as const, error: "NOT_RETRYABLE" as const };
+    }
+
+    const input = buildRetryCreateInput(source as unknown as RetrySourceJob, requestId);
+
+    let newJob;
+    try {
+      newJob = await tx.reportJob.create({
+        data: {
+          ...input,
+          jobInputs: toPrismaJsonOptional(input.jobInputs) as unknown as Prisma.InputJsonValue | undefined,
+          requirementsSnapshot: toPrismaJsonOptional(input.requirementsSnapshot) as unknown as Prisma.InputJsonValue | undefined,
+        },
+      });
+    } catch (e) {
+      // 极端竞态：前查询未命中但插入时冲突
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+        const raced = await findRetryJobByRequestId(requestId);
+        if (raced) {
+          return { ok: true as const, job: raced, idempotent: true as const };
+        }
+      }
+      throw e;
+    }
+
+    // 写入两条关联事件
+    await tx.reportJobEvent.createMany({
+      data: [
+        {
+          reportJobId: newJob.id,
+          phase: "retry",
+          level: "info",
+          message: `从任务 ${sourceJobId} 重新生成`,
+        },
+        {
+          reportJobId: sourceJobId,
+          phase: "retry",
+          level: "info",
+          message: `已创建重试任务 ${newJob.id}`,
+        },
+      ],
+    });
+
+    return { ok: true as const, job: newJob, idempotent: false as const };
   });
 }

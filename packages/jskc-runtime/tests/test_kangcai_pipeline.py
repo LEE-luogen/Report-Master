@@ -174,6 +174,78 @@ class QuestionBindingTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+class BoundaryRefactorTests(unittest.TestCase):
+    """Boundary-refactor guards: programs own numbers, AI only interpretation."""
+
+    def setUp(self):
+        self.lib = load_library(THEME_LIB)
+
+    def test_q02_facts_match_bound_question_not_adjacent(self):
+        """Theme q02 is bound to questionnaire #3; generated facts must use #3 data."""
+        from jskc_runtime.api import build_envelope
+
+        content = json.loads((REAL / "adherence-chongqing-content.json").read_text(encoding="utf-8"))
+        quest = parse_sheet(REAL / "adherence-chongqing.xlsx")
+        envelope = build_envelope(
+            questionnaire=quest,
+            report_content=content,
+            theme_name=content["meta"]["theme"],
+        )
+        q02 = next(
+            q
+            for dim in envelope["content"]["dimensions"]
+            for q in dim["questions"]
+            if q["ref"] == "q02"
+        )
+        self.assertEqual(q02["source_number"], 3)
+        self.assertIn("不太关心它的作用原理", q02["facts"])
+        self.assertIn("30.00%", q02["facts"])
+        self.assertIn("21.00%", q02["facts"])
+        # Highest option text must appear as the high item.
+        self.assertIn("占比最高（30.00%）", q02["facts"])
+
+    def test_programmatic_facts_numbers_are_authoritative(self):
+        """Every percentage in facts must exist in the bound options."""
+        from jskc_runtime.api import build_envelope
+        import re
+
+        content = json.loads((FIX / "master-content.json").read_text(encoding="utf-8"))
+        quest = parse_sheet(FIX / "master-questionnaire.xlsx")
+        envelope = build_envelope(
+            questionnaire=quest,
+            report_content=content,
+            theme_name=content["meta"]["theme"],
+        )
+        for dim in envelope["content"]["dimensions"]:
+            for q in dim["questions"]:
+                facts = q["facts"]
+                binding = next(
+                    b
+                    for b in envelope["quality"]["binding"].get("bindings", [])
+                    if b["theme_ref"] == q["ref"]
+                )
+                binding_pcts = {str(opt["pct"]) for opt in binding["options"]}
+                for m in re.finditer(r"\d{1,3}(?:\.\d{1,2})?%", facts):
+                    self.assertIn(m.group(0), binding_pcts,
+                                  f"{q['ref']} facts contains non-authoritative pct {m.group(0)}")
+
+    def test_faked_option_count_fails(self):
+        """Tampering with option count so it no longer matches pct blocks envelope build."""
+        from jskc_runtime.errors import ContentPreflightError
+
+        content = json.loads((FIX / "master-content.json").read_text(encoding="utf-8"))
+        quest = parse_sheet(FIX / "master-questionnaire.xlsx")
+        quest["questions"][0]["options"][0]["count"] = 999999
+        with self.assertRaises(ContentPreflightError):
+            from jskc_runtime.api import build_envelope
+            build_envelope(
+                questionnaire=quest,
+                report_content=content,
+                theme_name=content["meta"]["theme"],
+            )
+
+
+# ---------------------------------------------------------------------------
 class QuestionNumberStripTests(unittest.TestCase):
     """Test _strip_question_number_prefix and binding with numbered prefixes."""
 

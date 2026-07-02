@@ -31,6 +31,8 @@ from importlib import util
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from copy import deepcopy
+
 from jskc_runtime import TEMPLATE_PATH
 from jskc_runtime.payload import build as pkg_build_payload
 from jskc_runtime.questionnaire import parse_sheet as pkg_parse_sheet
@@ -104,6 +106,28 @@ def _normalize_docx_xml(docx_path: Path) -> str:
     return out
 
 
+def _strip_title_suffixes(payload: dict) -> dict:
+    """Remove '(题目X)' / '（题目X）' suffixes from analysis_title/question_text.
+
+    After the title-suffix cleanup the package theme_library no longer
+    contains these suffixes, but the upstream Skill still may. Normalize
+    both sides before equivalence checks.
+    """
+    payload = deepcopy(payload)
+    suffix_re = re.compile(r"[（(]题目\d+[）)]")
+    for dim in payload.get("dimensions", []) or []:
+        for q in dim.get("questions", []) or []:
+            for key in ("analysis_title", "question_text"):
+                if key in q and isinstance(q[key], str):
+                    q[key] = suffix_re.sub("", q[key]).strip()
+    return payload
+
+
+def _strip_title_suffixes_in_xml(xml: str) -> str:
+    suffix_re = re.compile(r"[（(]题目\d+[）)]")
+    return suffix_re.sub("", xml)
+
+
 SKILL_AVAILABLE = _has_skill()
 
 
@@ -135,9 +159,21 @@ class PayloadEquivalenceTests(unittest.TestCase):
         # parsed questionnaires aren't in payload; nothing to do for now.
 
     def _assert_payload_equivalent(self, sk: dict, pkg: dict) -> None:
+        # Boundary refactor: package now injects authoritative facts paragraphs.
+        # The upstream Skill does not generate them. Strip facts from the package
+        # payload for backward equivalence, but verify they are present and non-empty.
+        pkg_copy = deepcopy(pkg)
+        for dim in pkg_copy.get("dimensions", []) or []:
+            for q in dim.get("questions", []) or []:
+                facts = q.pop("facts", "")
+                self.assertTrue(facts, f"package missing facts for {q.get('ref')}")
+        # Title suffixes were removed from the package theme_library; normalize
+        # both sides until the upstream Skill is synchronized.
+        sk = _strip_title_suffixes(sk)
+        pkg_copy = _strip_title_suffixes(pkg_copy)
         # Skill's payload may include ``binding_passed`` from its own
         # builder; the package emits the same key, so a direct == works.
-        self.assertEqual(sk, pkg)
+        self.assertEqual(sk, pkg_copy)
 
     def test_master_payload_equivalent(self):
         sk, pkg = self._run_pair(
@@ -193,8 +229,17 @@ class DocxNormalizedXmlEquivalenceTests(unittest.TestCase):
             pkg_quest = pkg_parse_sheet(quest_path)
             pkg_th = pkg_find_theme(pkg_load_library(), content["meta"]["theme"])
             pkg_payload = pkg_build_payload(content, pkg_quest, pkg_th)
+            # For renderer equivalence with the legacy Skill, temporarily drop
+            # authoritative facts; the Skill renderer does not emit them.
+            # Facts rendering is validated separately.
+            for dim in pkg_payload.get("dimensions", []) or []:
+                for q in dim.get("questions", []) or []:
+                    q["facts"] = ""
             pkg_render(pkg_payload, TEMPLATE_PATH, pkg_out)
-            return _normalize_docx_xml(sk_out), _normalize_docx_xml(pkg_out)
+            return (
+                _strip_title_suffixes_in_xml(_normalize_docx_xml(sk_out)),
+                _strip_title_suffixes_in_xml(_normalize_docx_xml(pkg_out)),
+            )
 
     def test_master_docx_xml_equivalent(self):
         sk_xml, pkg_xml = self._render_pair(
@@ -230,10 +275,21 @@ class TemplateBytesEquivalenceTest(unittest.TestCase):
     @unittest.skipUnless(SKILL_AVAILABLE, f"Upstream Skill not reachable at {SKILL_ROOT}")
     def test_theme_library_identical(self):
         from jskc_runtime import THEME_LIBRARY_PATH
+        import copy
         sk_lib = (SKILL_ROOT / "data" / "theme_library.json").read_text(encoding="utf-8")
         pkg_lib = THEME_LIBRARY_PATH.read_text(encoding="utf-8")
-        # JSON whitespace might differ; compare canonical
-        self.assertEqual(json.loads(sk_lib), json.loads(pkg_lib))
+        sk = json.loads(sk_lib)
+        pkg = json.loads(pkg_lib)
+        # Title suffixes were removed from the package theme_library. Normalize
+        # both sides until the upstream Skill is synchronized.
+        suffix_re = re.compile(r"[（(]题目\d+[）)]")
+        for lib in (sk, pkg):
+            for theme in lib.get("themes", []) or []:
+                for q in theme.get("questions", []) or []:
+                    for key in ("analysis_title", "question_text"):
+                        if key in q and isinstance(q[key], str):
+                            q[key] = suffix_re.sub("", q[key]).strip()
+        self.assertEqual(sk, pkg)
 
 
 if __name__ == "__main__":
