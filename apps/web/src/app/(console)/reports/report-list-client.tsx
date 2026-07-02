@@ -11,21 +11,11 @@ import {
   StatusBadge,
   statusToTone,
 } from "@/components/ui";
+import { getStatusLabel } from "@/lib/status-labels";
 
 import ReportListPagination from "./report-list-pagination";
 import ReportLoadingSkeleton from "./report-loading-skeleton";
 import ReportRowActions from "./report-row-actions";
-
-const BUSINESS_STATUS_LABELS: Record<string, string> = {
-  pending: "待处理",
-  processing: "处理中",
-  review_required: "待审核",
-  completed: "已完成",
-  failed: "失败",
-  content_failed: "内容失败",
-  template_failed: "排版失败",
-  cancelled: "已取消",
-};
 
 const DOWNLOADABLE_STATUSES = new Set(["completed", "review_required"]);
 const DELETABLE_STATUSES = new Set([
@@ -313,7 +303,7 @@ export default function ReportListClient({
                       </div>
                     </div>
                     <StatusBadge tone={statusToTone(job.status)}>
-                      {BUSINESS_STATUS_LABELS[job.status] ?? job.status}
+                      {getStatusLabel(job.status)}
                     </StatusBadge>
                   </div>
                   <div className="mt-3">
@@ -437,7 +427,7 @@ function TableRow({
       </td>
       <td className="px-3 py-3">
         <StatusBadge tone={statusToTone(job.status)}>
-          {BUSINESS_STATUS_LABELS[job.status] ?? job.status}
+          {getStatusLabel(job.status)}
         </StatusBadge>
       </td>
       <td className="px-3 py-3 text-[var(--ink-3)]">

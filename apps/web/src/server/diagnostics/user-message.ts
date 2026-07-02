@@ -223,23 +223,7 @@ export function translateError(input: DiagnosticInput): UserVisibleDiagnostic {
   };
 }
 
-/**
- * 工程内部状态 → 业务进度文案。供报告详情页和列表使用。
- */
-export const BUSINESS_STATUS_LABELS: Record<string, string> = {
-  draft: "草稿",
-  queued: "等待生成",
-  parsing: "读取问卷",
-  generating_content: "生成报告内容",
-  content_failed: "生成失败",
-  rendering_template: "填充 Word 模板",
-  template_failed: "生成失败",
-  validating: "检查报告文件",
-  completed: "已完成",
-  failed: "生成失败",
-  cancelled: "已取消",
-  review_required: "已生成，待人工复核",
-};
+export { REPORT_STATUS_LABELS as BUSINESS_STATUS_LABELS } from "@/lib/status-labels";
 
 export const BUSINESS_PHASE_LABELS: Record<string, string> = {
   parse_source: "读取问卷",

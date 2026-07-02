@@ -1536,7 +1536,7 @@ function StepConfirm({
         )}
       </div>
       <Notice tone="info">
-        提交后将使用 contract_version=report-job-input-v2 和 output_format=docx。
+        生成完成后，可在「报告记录」中预览并下载 Word 报告。
       </Notice>
     </div>
   );
