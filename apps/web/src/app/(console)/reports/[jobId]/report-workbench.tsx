@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   ChevronsDown,
@@ -70,6 +71,7 @@ interface ReportWorkbenchProps {
 }
 
 export default function ReportWorkbench({ initialWorkspace }: ReportWorkbenchProps) {
+  const router = useRouter();
   const [workspace, setWorkspace] = useState<ReportWorkspace>(initialWorkspace);
   const [draftMarkdown, setDraftMarkdown] = useState<string>(
     initialWorkspace.preview.draftMarkdown ?? "",
@@ -208,6 +210,13 @@ export default function ReportWorkbench({ initialWorkspace }: ReportWorkbenchPro
       }, 60);
     },
     [],
+  );
+
+  const handleRetryCreated = useCallback(
+    (newJobId: string) => {
+      router.push(`/reports/${newJobId}`);
+    },
+    [router],
   );
 
   const job = workspace.job;
@@ -379,7 +388,12 @@ export default function ReportWorkbench({ initialWorkspace }: ReportWorkbenchPro
 
           {workspace.diagnostic && (
             <div className="border-b border-[var(--border)] px-5 py-3">
-              <ReportDiagnosticsPanel diagnostic={workspace.diagnostic} />
+            <ReportDiagnosticsPanel
+              diagnostic={workspace.diagnostic}
+              jobId={job.id}
+              jobStatus={job.status}
+              onRetryCreated={handleRetryCreated}
+            />
             </div>
           )}
 

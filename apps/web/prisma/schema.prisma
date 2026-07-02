@@ -229,15 +229,20 @@ model ReportJob {
   timings           Json?           @map("timings")
   deletedAt         DateTime?       @map("deleted_at")
   deletedById       String?         @map("deleted_by_id")
+  retryOfJobId      String?         @map("retry_of_job_id")
+  retryRequestId    String?         @unique @map("retry_request_id")
 
   theme           ReportTheme     @relation(fields: [themeId], references: [id])
   product         Product         @relation(fields: [productId], references: [id])
   templateVersion TemplateVersion @relation(fields: [templateVersionId], references: [id])
   dataSource      DataSource      @relation(fields: [dataSourceId], references: [id])
   createdBy       User            @relation("ReportJobCreatedBy", fields: [createdById], references: [id])
+  retryOf         ReportJob?      @relation("ReportJobRetries", fields: [retryOfJobId], references: [id], onDelete: SetNull)
+  retryJobs       ReportJob[]     @relation("ReportJobRetries")
   events          ReportJobEvent[]
   artifacts       Artifact[]
 
+  @@index([retryOfJobId])
   @@map("report_jobs")
 }
 
