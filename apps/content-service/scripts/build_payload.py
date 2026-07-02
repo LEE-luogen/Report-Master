@@ -2001,7 +2001,7 @@ def choose_recommendations(ai_paragraphs: list[str], fallback: list[str]) -> lis
     normalized = choose_body_paragraphs(ai_paragraphs, [])
     if not normalized:
         raise ValueError(
-            "5.3建议：缺少正文；需要 1 段导语 + 2-4 条编号建议，总字数 300-600 字；请由 AI 生成正文。"
+            "5.3建议：缺少正文；需要 1 段导语 + 3-5 条编号建议，总字数 300-600 字；请由 AI 生成正文。"
         )
     if normalized == choose_body_paragraphs(fallback, []):
         raise ValueError(
@@ -2035,9 +2035,9 @@ def choose_recommendations(ai_paragraphs: list[str], fallback: list[str]) -> lis
             f"5.3建议 / 导语：实际 {len(normalized[0])} 字，要求 40-120 字；"
             "需要以「基于/结合」开头并包含「建议」；请调整导语格式。"
         )
-    if not (2 <= len(numbered_items) <= 4):
+    if not (3 <= len(numbered_items) <= 5):
         raise ValueError(
-            f"5.3建议：实际 {len(numbered_items)} 条编号建议；需要 2-4 条；请调整建议数量。"
+            f"5.3建议：实际 {len(numbered_items)} 条编号建议；需要 3-5 条；请调整建议数量。"
         )
     if not (300 <= total_len <= 600):
         raise ValueError(

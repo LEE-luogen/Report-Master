@@ -3188,11 +3188,12 @@ class PreflightErrorMessageFormatTest(unittest.TestCase):
 
         # Intro is valid (40-120 chars, has 基于 and 建议)
         # Items are 80-180 chars, have target keywords (针对/围绕), but no carrier keywords
-        # Total must be 300-600 chars to reach the carrier check
+        # Need 3 items to pass the 3-5 count check, then reach the carrier check
         bad_recs = [
             "基于本次调研结果，为进一步优化患者管理并解决当前存在的重点问题，加强患者支持服务和持续改进工作，提升整体服务水平并加强管理能力，提出以下建议。",
             "1. 针对患者用药执行不稳定的问题，应持续完善干预方式并明确执行步骤，帮助患者理解规范用药的重要性，形成长期稳定习惯并提升整体管理质量，同时优化后续服务流程和复诊沟通机制，为后续患者管理提供更全面的参考依据和执行标准，持续改进患者服务体验。",
             "2. 围绕血压监测不规律的问题，应加强监测频率和复诊沟通的管理，帮助患者形成规律监测习惯，优化治疗方案的执行效果，为后续患者管理提供更全面的数据支持和决策参考，提升整体服务质量水平和管理效率，同时优化患者体验和满意度评价。",
+            "3. 针对患者饮食控制不严格的问题，应完善饮食指导方案并明确标准，帮助患者建立合理饮食结构，促进治疗效果的提升并改善生活方式，为长期健康管理提供更全面的支持和执行参考。",
         ]
         with self.assertRaises(ValueError) as ctx:
             choose_recommendations(bad_recs, [])

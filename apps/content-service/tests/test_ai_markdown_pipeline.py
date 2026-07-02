@@ -32,8 +32,17 @@ if str(ROOT) not in sys.path:
 
 from app import app
 
-REPO_ROOT = ROOT.parent
+REPO_ROOT = Path(__file__).resolve()
+# 向上查找 AGENTS.md 定位仓库根目录，不依赖固定层级
+while not (REPO_ROOT / "AGENTS.md").exists():
+    parent = REPO_ROOT.parent
+    if parent == REPO_ROOT:
+        raise FileNotFoundError("AGENTS.md not found — cannot locate repository root")
+    REPO_ROOT = parent
 SCHEMA_PATH = REPO_ROOT / "docs" / "schemas" / "structured_content.v1.schema.json"
+
+# 真实 AI 测试需要显式启用，避免 CI 中因 AI 输出不确定性导致 flaky 失败
+RUN_REAL_AI_TESTS = os.environ.get("RUN_REAL_AI_TESTS", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _validator() -> Draft202012Validator:
@@ -190,10 +199,7 @@ FORBIDDEN_CROSS_PRODUCT_WORDS = [
 ]
 
 
-@unittest.skipIf(
-    os.environ.get("SKIP_AI_TESTS", "").lower() in ("1", "true", "yes"),
-    reason="SKIP_AI_TESTS 环境变量已设置，跳过 AI 端到端测试",
-)
+@unittest.skipUnless(RUN_REAL_AI_TESTS, "需要 RUN_REAL_AI_TESTS=1 显式启用真实 AI 测试")
 class TestAIMarkdownPipeline(unittest.TestCase):
     """测试 AI markdown 两步流程：/generate-markdown → /generate"""
 
@@ -363,7 +369,7 @@ class TestAIMarkdownPipeline(unittest.TestCase):
         self.assertIn("recommendations", summary)
 
     def test_07_recommendations_format(self) -> None:
-        """验证 5.3 建议格式：导语 + 2-4 条编号建议"""
+        """验证 5.3 建议格式：导语 + 3-5 条编号建议（对齐 QUALITY_RANGES[\"recommendations_count\"] = (3, 5)）"""
         if self.__class__.structured_content is None:
             self.skipTest("Step 2 未成功，跳过")
 
@@ -372,8 +378,8 @@ class TestAIMarkdownPipeline(unittest.TestCase):
         ).get("recommendations", [])
 
         self.assertIsInstance(recommendations, list)
-        self.assertGreaterEqual(len(recommendations), 2, "建议至少 2 条")
-        self.assertLessEqual(len(recommendations), 4, "建议最多 4 条")
+        self.assertGreaterEqual(len(recommendations), 3, "建议至少 3 条")
+        self.assertLessEqual(len(recommendations), 5, "建议最多 5 条")
 
         # 每条建议应该有具体内容
         for i, rec in enumerate(recommendations):

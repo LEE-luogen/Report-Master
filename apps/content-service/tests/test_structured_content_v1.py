@@ -168,14 +168,35 @@ class StructuredContentV1Test(unittest.TestCase):
         self.assertEqual(dims[0]["title"], "药物认知与信息获取")
         self.assertEqual(dims[1]["title"], "用药行为与依从性")
         self.assertEqual(dims[2]["title"], "健康教育与支持需求")
-        # schema 仍然通过
         validator = _load_schema_validator()
         errors = list(validator.iter_errors(sc))
-        self.assertEqual(
-            errors,
-            [],
-            msg="\n".join(f"{list(e.absolute_path)}: {e.message}" for e in errors[:5]),
-        )
+        self.assertEqual(errors, [])
+
+    def test_recommendations_count_out_of_range_rejected(self) -> None:
+        """场景 7：choose_recommendations 拒绝超出 3-5 范围的建议数。
+
+        对齐 QUALITY_RANGES["recommendations_count"] = (3, 5)。
+        不依赖 AI，直接调用 choose_recommendations 验证 count enforce。
+        """
+        from scripts.build_payload import choose_recommendations
+
+        preamble = "基于本次调研结果，为持续优化患者管理与服务质量，结合当前发现的各类问题与改进方向，现提出以下具体建议。"
+
+        # 2 条编号建议 — 低于最小 3
+        recs_2 = [
+            preamble,
+            "1. 针对患者用药依从性不足的问题，应加强用药指导与定期随访管理，通过系统化方案提升患者长期用药的执行稳定性。",
+            "2. 围绕患者自我监测意识薄弱的问题，应完善健康教育体系并优化监测流程，帮助患者建立规律监测习惯。",
+        ]
+        with self.assertRaises(ValueError) as ctx:
+            choose_recommendations(recs_2, [])
+        self.assertIn("3-5", str(ctx.exception))
+
+        # 6 条编号建议 — 高于最大 5
+        recs_6 = [preamble] + [f"{i}. 建议{i}的内容描述文字，需要足够长以通过字数检查。" for i in range(1, 7)]
+        with self.assertRaises(ValueError) as ctx:
+            choose_recommendations(recs_6, [])
+        self.assertIn("3-5", str(ctx.exception))
 
 
 if __name__ == "__main__":
