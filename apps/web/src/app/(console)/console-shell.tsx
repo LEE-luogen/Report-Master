@@ -167,21 +167,18 @@ export default function ConsoleShell({
 
   // 跟踪窗口宽度，决定移动端 vs 桌面端。
   // <1024 抽屉；>=1024 可折叠侧栏。
+  // 从移动端切换到桌面端时自动收起侧栏。
   useEffect(() => {
     function update() {
-      setWidth(window.innerWidth);
+      const w = window.innerWidth;
+      setWidth(w);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- 视口同步副作用：drawer 初始即为 false，仅在用户手动打开后 resize 到桌面时触发一次关闭。
+      if (w >= 1024) setDrawerOpen(false);
     }
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
   }, []);
-
-  // 从移动端切换到桌面端时自动收起侧栏
-  useEffect(() => {
-    if (width !== null && width >= 1024) {
-      setDrawerOpen(false);
-    }
-  }, [width]);
 
   useEffect(() => {
     if (!drawerOpen) return;

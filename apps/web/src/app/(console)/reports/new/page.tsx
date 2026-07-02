@@ -1331,19 +1331,19 @@ function Step2Upload({
               <p>
                 已检测到问卷每题的样本数一致，均为{" "}
                 <strong>{sampleSizeDetection.detected_value}</strong>。
-                请在下一步填写"有效样本数"时与此值保持一致。
+                请在下一步填写&ldquo;有效样本数&rdquo;时与此值保持一致。
               </p>
             )}
             {sampleSizeDetection.status === "variable" && (
               <p>
                 <strong>⚠ 注意：</strong>
                 问卷中各题的总计值不一致（{sampleSizeDetection.totals.join("、")}
-                ）。请在下一步填写"有效样本数"时手动填入正确值。
+                ）。请在下一步填写&ldquo;有效样本数&rdquo;时手动填入正确值。
               </p>
             )}
             {sampleSizeDetection.status === "missing" && (
               <p>
-                未在问卷中检测到总计列数据。请在下一步手动填写"有效样本数"。
+                未在问卷中检测到总计列数据。请在下一步手动填写&ldquo;有效样本数&rdquo;。
               </p>
             )}
           </div>
