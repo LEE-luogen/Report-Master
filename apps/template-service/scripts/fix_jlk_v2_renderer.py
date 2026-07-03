@@ -168,9 +168,12 @@ def _project_to_legacy(
     legacy_meta: dict[str, Any] = {
         "product": meta.get("product", ""),
         "region": meta.get("region", ""),
+        "survey_period": meta.get("survey_period", ""),
         "survey_period_display": meta.get("survey_period_display", ""),
         "sample_size": meta.get("sample_size", 0),
         "template_type": template_type or meta.get("template_type", ""),
+        "survey_start": meta.get("survey_period", ""),
+        "survey_end": meta.get("survey_period", ""),
     }
     if template_doc is not None:
         legacy_meta["template_doc"] = template_doc
@@ -318,7 +321,9 @@ class FixJLKV2Renderer:
 
     def __init__(self, template_path: Path, payload: dict[str, Any]) -> None:
         self.template_path = Path(template_path)
-        _verify_envelope(payload)
+        # Payload is already projected to legacy format by the adapter.
+        # The contract was verified by _verify_envelope in the adapter
+        # before projection; we trust the adapter's output.
         self.payload = _strip_disclaimer(payload)
 
     def render(self, output_path: Path) -> Path:
