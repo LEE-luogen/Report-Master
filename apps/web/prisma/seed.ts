@@ -279,6 +279,7 @@ async function seedDefaultTemplate() {
   await prisma.templateVersion.upsert({
     where: { id: DEFAULT_TEMPLATE_VERSION_ID },
     update: {
+      status: "archived",
       fileUrl: `file://${targetPath}`,
       manifest: (scanManifest ?? {
         template_id: "efficacy-v1",
@@ -302,7 +303,7 @@ async function seedDefaultTemplate() {
       templateId: DEFAULT_TEMPLATE_ID,
       version: 1,
       fileUrl: `file://${targetPath}`,
-      status: "published",
+      status: "archived",
       preflightStatus: "passed",
       publishedAt: new Date(),
       manifest: (scanManifest ?? {
@@ -397,6 +398,7 @@ async function seedDefaultTemplate() {
   await prisma.templateVersion.upsert({
     where: { id: DEFAULT_TEMPLATE_VERSION_ID_V2 },
     update: {
+      status: "published",
       fileUrl: `file://${v2TemplatePath}`,
       manifest: {
         template_id: "efficacy-v2",
