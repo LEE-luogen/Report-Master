@@ -236,9 +236,11 @@ class V2AdapterContractTests(unittest.TestCase):
 
     def test_v2_adapter_accepts_v2_envelope(self):
         payload = self.adapter(content_v1=self.envelope)
-        # Adapter passes through the v2 envelope.
-        self.assertEqual(payload["contract_version"], "fix-jlk-content-v2")
-        self.assertEqual(payload["profile_version"], "2.0.0")
+        # Adapter now projects to legacy payload — no contract_version.
+        self.assertNotIn("contract_version", payload)
+        self.assertIn("preface", payload)
+        self.assertIn("meta", payload)
+        self.assertEqual(payload["meta"]["product"], "测试产品")
 
     def test_v2_adapter_rejects_v1_envelope(self):
         v1_envelope = dict(self.envelope)
@@ -260,19 +262,15 @@ class V2AdapterContractTests(unittest.TestCase):
             self.adapter(content_v1=bad)
 
     def test_v2_adapter_strips_v1_disclaimer_from_legacy_payload(self):
-        """If the v1 legacy payload was somehow attached to a v2
-        envelope, the adapter must drop ``disclaimer.items`` before
-        handing the payload to the v1 TemplateRenderer. The v2 envelope
-        itself has no disclaimer field; this guards against a v1
-        envelope sneaking through the wrong dispatch path."""
+        """Even if a caller manually injects ``disclaimer`` into the v2
+        envelope, the projection drops it. The legacy adapter must never
+        carry disclaimer into the renderer."""
         mixed = dict(self.envelope)
         mixed["disclaimer"] = {"items": ["v1 disclaimer 段落"]}
         payload = self.adapter(content_v1=mixed)
         self.assertNotIn("disclaimer", payload)
-        # If the adapter projected into the legacy shape, the
-        # projected shape must not carry disclaimer.items either.
-        if "disclaimer" in payload:
-            self.fail("v2 adapter must strip disclaimer field")
+        # Also not present under any nested key.
+        self.assertNotIn("disclaimer", str(payload).lower())
 
 
 # ---------------------------------------------------------------------------
@@ -305,6 +303,123 @@ class V2FinalValidatorTests(unittest.TestCase):
             "本次统计显示，30.00%的患者在服用后症状改善。",
             "整体看，应在复诊沟通中前置预期管理。",
         ])
+
+
+# ---------------------------------------------------------------------------
+# Envelope → Legacy projection (v2 adapter bridge)
+# ---------------------------------------------------------------------------
+
+
+class V2AdapterLegacyProjectionTests(unittest.TestCase):
+    """The v2 adapter must project a v2 envelope into the legacy payload
+    format that TemplateRenderer expects. The projection is the single
+    bridge between the two contract shapes; any mismatch must fail
+    explicitly, not silently render a broken docx."""
+
+    def setUp(self) -> None:
+        import scripts.fix_jlk_v2_renderer  # noqa: F401
+
+        self.envelope = _build_v2_envelope_via_runtime()
+
+    def test_projected_payload_has_top_level_preface_list(self):
+        """v2 envelope: sections.preface.content → legacy: preface (list)."""
+        from scripts.fix_jlk_v2_renderer import _project_to_legacy
+
+        legacy = _project_to_legacy(self.envelope, template_type="用药体验与疗效反馈")
+        self.assertIsInstance(legacy.get("preface"), list)
+        self.assertGreater(len(legacy["preface"]), 0)
+
+    def test_projected_payload_has_top_level_project_background(self):
+        from scripts.fix_jlk_v2_renderer import _project_to_legacy
+
+        legacy = _project_to_legacy(self.envelope, template_type="用药体验与疗效反馈")
+        self.assertIsInstance(legacy.get("project_background"), list)
+        self.assertGreater(len(legacy["project_background"]), 0)
+
+    def test_projected_payload_has_no_contract_version(self):
+        """Legacy payload is a different shape; v2 metadata stays in
+        the envelope, not in the renderer payload."""
+        from scripts.fix_jlk_v2_renderer import _project_to_legacy
+
+        legacy = _project_to_legacy(self.envelope, template_type="用药体验与疗效反馈")
+        self.assertNotIn("contract_version", legacy)
+        self.assertNotIn("profile_id", legacy)
+        self.assertNotIn("renderer_id", legacy)
+
+    def test_projected_payload_has_no_disclaimer(self):
+        from scripts.fix_jlk_v2_renderer import _project_to_legacy
+
+        legacy = _project_to_legacy(self.envelope, template_type="用药体验与疗效反馈")
+        self.assertNotIn("disclaimer", legacy)
+
+    def test_projected_payload_meta_has_required_fields(self):
+        from scripts.fix_jlk_v2_renderer import _project_to_legacy
+
+        legacy = _project_to_legacy(self.envelope, template_type="用药体验与疗效反馈")
+        meta = legacy.get("meta", {})
+        self.assertIn("product", meta)
+        self.assertIn("region", meta)
+        self.assertIn("survey_period_display", meta)
+        self.assertIn("sample_size", meta)
+        self.assertIn("template_type", meta)
+
+    def test_projected_payload_has_result_analysis_sections(self):
+        from scripts.fix_jlk_v2_renderer import _project_to_legacy
+
+        legacy = _project_to_legacy(self.envelope, template_type="用药体验与疗效反馈")
+        ra = legacy.get("result_analysis", {})
+        self.assertIn("intro", ra)
+        self.assertIn("overview_charts", ra)
+        self.assertIn("sections", ra)
+        self.assertIsInstance(ra["sections"], list)
+        self.assertGreater(len(ra["sections"]), 0)
+
+    def test_projected_payload_renders_via_template_renderer(self):
+        """Minimal rendering sanity check: the projected payload must
+        be accepted by TemplateRenderer (no crash on missing fields)."""
+        from pathlib import Path
+
+        from scripts.fix_jlk_v2_renderer import _project_to_legacy
+        from scripts.render_from_template import TemplateRenderer
+
+        template_path = (
+            Path(__file__).resolve().parent.parent
+            / "templates"
+            / "efficacy-v2"
+            / "template.docx"
+        )
+        self.assertTrue(
+            template_path.exists(),
+            f"v2 template missing: {template_path}",
+        )
+        legacy = _project_to_legacy(self.envelope, template_type="用药体验与疗效反馈")
+        # Inject template_doc into meta (the adapter would normally
+        # get this from the registry, not from the envelope).
+        legacy.setdefault("meta", {})["template_doc"] = template_path
+        renderer = TemplateRenderer(template_path, legacy)
+        import tempfile
+
+        out = Path(tempfile.mktemp(suffix=".docx"))
+        try:
+            renderer.render(out)
+            self.assertTrue(out.exists())
+            self.assertGreater(out.stat().st_size, 0)
+        finally:
+            out.unlink(missing_ok=True)
+
+    def test_adapter_returns_legacy_not_envelope(self):
+        """The registry-facing adapter (fix_jlk_v2_adapter) must
+        return a legacy payload, not the raw v2 envelope."""
+        from scripts.fix_jlk_v2_renderer import fix_jlk_v2_adapter
+
+        payload = fix_jlk_v2_adapter(
+            content_v1=self.envelope,
+            template_type="用药体验与疗效反馈",
+        )
+        self.assertNotIn("contract_version", payload)
+        self.assertNotIn("profile_version", payload)
+        self.assertIn("preface", payload)
+        self.assertIn("project_background", payload)
 
 
 if __name__ == "__main__":

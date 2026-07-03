@@ -120,15 +120,135 @@ def fix_jlk_v2_adapter(
     """Content adapter used by renderer_registry.
 
     Accepts either an explicit ``envelope`` argument or the legacy
-    ``content_v1`` keyword. The legacy keyword is used by
-    ``renderer_registry``; v2 callers pass the v2 envelope as
-    ``content_v1`` (the platform treats them as the same wire shape).
+    ``content_v1`` keyword. Verifies the v2 contract, then projects
+    the v2 envelope into the legacy payload format that
+    ``TemplateRenderer`` expects. The legacy adapter strips v1
+    disclaimer fields and places ``template_doc`` / ``template_type``
+    into ``meta`` so the preflight can resolve them.
     """
     payload = envelope if envelope is not None else content_v1
     if payload is None:
         raise FixJLKV2RendererError("v2 adapter received empty payload")
     _verify_envelope(payload)
-    return _strip_disclaimer(payload)
+    return _project_to_legacy(payload, template_type=template_type, template_doc=template_doc)
+
+
+def _project_to_legacy(
+    envelope: dict[str, Any],
+    *,
+    template_type: str = "",
+    template_doc: Path | None = None,
+) -> dict[str, Any]:
+    """Project a v2 envelope into the legacy payload format.
+
+    This is the single bridge between the two contract shapes. It:
+
+    * Lifts ``sections.preface.content`` → top-level ``preface`` (list)
+    * Lifts ``sections.project_background.content`` → top-level
+      ``project_background`` (list)
+    * Lifts ``sections.result_analysis.intro`` → top-level
+      ``result_analysis.intro`` (list, single-element)
+    * Passes through ``result_analysis.overview_charts`` unchanged
+    * Maps ``result_analysis.dimensions`` → ``result_analysis.sections``
+      (legacy field name)
+    * Lifts ``sections.summary.*`` → top-level ``summary``
+    * Lifts ``attachments`` → top-level ``attachments``
+    * Maps ``meta.*`` to ``meta.*`` with legacy field aliases
+    * **Never** carries ``disclaimer`` / ``disclaimer.items`` /
+      ``disclaimer_unit`` / ``disclaimer_text`` — v2 deletes them
+
+    The envelope's ``contract_version``, ``profile_id``, ``renderer_id``
+    and ``runtime_version`` are deliberately NOT copied to the legacy
+    payload — they are v2 metadata that the legacy format does not use.
+    """
+    meta = dict(envelope.get("meta", {}))
+    sections = envelope.get("sections", {})
+
+    # --- Legacy meta block ---
+    legacy_meta: dict[str, Any] = {
+        "product": meta.get("product", ""),
+        "region": meta.get("region", ""),
+        "survey_period_display": meta.get("survey_period_display", ""),
+        "sample_size": meta.get("sample_size", 0),
+        "template_type": template_type or meta.get("template_type", ""),
+    }
+    if template_doc is not None:
+        legacy_meta["template_doc"] = template_doc
+    elif meta.get("template_doc"):
+        legacy_meta["template_doc"] = Path(meta["template_doc"])
+
+    # --- Top-level flat fields (lift from sections) ---
+    preface: list[str] = (
+        sections.get("preface", {}).get("content", [])
+        or [meta.get("preface", "")]
+    )
+    project_background: list[str] = (
+        sections.get("project_background", {}).get("content", [])
+        or [meta.get("project_background", "")]
+    )
+
+    ra = sections.get("result_analysis", {})
+    ra_intro = [ra.get("intro", "")] if ra.get("intro") else []
+    ra_charts = ra.get("overview_charts", [])
+    ra_sections: list[dict] = []
+    for dim in ra.get("dimensions", []):
+        ra_sections.append(
+            {
+                "section_number": dim.get("section_number", ""),
+                "title": dim.get("title", ""),
+                "intro": [dim.get("intro", "")],
+                "items": [
+                    {
+                        "question_ref": item.get("question_ref", ""),
+                        "question": item.get("question", ""),
+                        "table": item.get("table", {}),
+                        "analysis": item.get("analysis", ""),
+                    }
+                    for item in dim.get("items", [])
+                ],
+            }
+        )
+
+    summary = sections.get("summary", {})
+
+    # --- Assemble legacy payload ---
+    payload: dict[str, Any] = {
+        "meta": legacy_meta,
+        "header_text": meta.get("report_title", ""),
+        "report_title": meta.get("report_title", ""),
+        "service": {
+            "unit": meta.get("service_unit", ""),
+            "date": meta.get("report_date", ""),
+        },
+        "preface": preface,
+        "project_background": project_background,
+        "project_execution": {
+            "lines": [
+                f"地区: {legacy_meta['region']}",
+                f"时间: {legacy_meta['survey_period_display']}",
+            ],
+        },
+        "questionnaire_note": {
+            "intro": "",
+            "items": [],
+            "closing": "",
+        },
+        "result_analysis": {
+            "intro": ra_intro,
+            "overview_charts": ra_charts,
+            "sections": ra_sections,
+        },
+        "summary": {
+            "key_issue_items": summary.get("key_issue_items", []),
+            "key_issue_analysis": summary.get("key_issue_analysis", []),
+            "overall_analysis": summary.get("overall_analysis", []),
+            "recommendations": summary.get("recommendations", []),
+        },
+        "attachments": dict(envelope.get("attachments", {})),
+        # v2: NEVER carry disclaimer.
+    }
+
+    return payload
 
 
 def _extract_visible_text(docx_path: Path) -> list[str]:
