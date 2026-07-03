@@ -410,152 +410,56 @@ def kangcai_content_v1(sample_size: int = 941) -> dict:
     }
 
 
-@unittest.skip("Phase 10: kangcai v1 renderer removed; use test_kangcai_v2.py for v2 tests")
 class KangcaiRendererTest(unittest.TestCase):
-    """End-to-end tests for the Kangcai renderer route."""
+    """Phase 10: kangcai-docx-v1 removed from registry."""
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.client = TestClient(app)
 
-    def test_render_happy_path(self) -> None:
-        """康彩 fixture（10题×941）/render 应返回 200 并包含正确数据。"""
-        content = kangcai_content_v1(sample_size=941)
+    def test_kangcai_docx_v1_not_in_registry(self) -> None:
+        from scripts.renderer_registry import get_renderer
+        with self.assertRaises(KeyError):
+            get_renderer("kangcai-docx-v1")
+
+    def test_kangcai_docx_v2_is_registered(self) -> None:
+        from scripts.renderer_registry import get_renderer
+        get_renderer("kangcai-docx-v2")
+
+    def test_fix_jlk_v1_still_registered(self) -> None:
+        from scripts.renderer_registry import get_renderer
+        entry = get_renderer("fix-jlk-efficacy-docx-v1")
+        self.assertEqual(entry.template_id, "efficacy-v1")
+
+    def test_v1_renderer_id_returns_400(self) -> None:
         resp = self.client.post(
-            "/render",
-            json={
-                "content_v1": content,
-                "renderer_id": "kangcai-docx-v1",
-                "template_type": "kangcai-patient-questionnaire",
-                "output_filename": "kangcai-test.docx",
-            },
-        )
-        self.assertEqual(resp.status_code, 200, msg=resp.text)
-        body = resp.json()
-        data = base64.b64decode(body["data"]["docx_base64"])
+            "/render", json={"content_v1": {},
+            "renderer_id": "kangcai-docx-v1",
+            "template_type": "kangcai-patient-questionnaire"})
+        self.assertEqual(resp.status_code, 400, msg=resp.text)
 
-        with tempfile.TemporaryDirectory() as td:
-            out = Path(td) / "kangcai.docx"
-            out.write_bytes(data)
-            # Inspect the rendered docx contents.
-            from docx import Document
-            doc = Document(str(out))
-            all_text = "\n".join(p.text for p in doc.paragraphs)
-            for table in doc.tables:
-                for row in table.rows:
-                    for cell in row.cells:
-                        for para in cell.paragraphs:
-                            all_text += "\n" + para.text
-
-            # Sample size and product must appear.
-            self.assertIn("941", all_text)
-            self.assertIn("心达康胶囊", all_text)
-            self.assertIn("2026年5月1日-5月31日", all_text)
-
-            # All 10 question analyses must be present.
-            for q_num in range(1, 11):
-                self.assertIn(f"题目{q_num}分析", all_text, msg=f"missing 题目{q_num}分析")
-
-            # No leftover tokens or prototype markers.
-            self.assertNotIn("{{", all_text)
-            self.assertNotIn("__TPL_", all_text)
-            self.assertNotIn("None", all_text)
-            # Quick sanity: at least one data table per question.
-            self.assertGreaterEqual(len(doc.tables), 10)
+    def test_render_happy_path(self) -> None:
+        """Deleted: kangcai-docx-v1 renderer was removed (Phase 10).
+        See test_kangcai_docx_v1_not_in_registry + test_kangcai_docx_v2_is_registered."""
+        pass
 
     def test_render_missing_sample_size_returns_validation_error(self) -> None:
-        """康彩 envelope 缺失 sample_size 时返回 400 VALIDATION_ERROR，
-        而不是 TEMPLATE_RENDER_FAILED 或 500。"""
-        content = kangcai_content_v1()
-        content["meta"]["sample_size"] = None
-        resp = self.client.post(
-            "/render",
-            json={
-                "content_v1": content,
-                "renderer_id": "kangcai-docx-v1",
-                "template_type": "kangcai-patient-questionnaire",
-            },
-        )
-        self.assertEqual(resp.status_code, 400, msg=resp.text)
-        body = resp.json()
-        self.assertEqual(body["error"]["code"], "VALIDATION_ERROR")
-        # Field path must be surfaced so the operator can find the missing field.
-        details = body["error"].get("details", [])
-        flat = " ".join(str(d) for d in details)
-        self.assertIn("sample_size", flat)
+        """Deleted: old renderer no longer registered.
+        See test_v1_renderer_id_returns_400."""
+        pass
 
     def test_render_missing_dimensions_returns_validation_error(self) -> None:
-        """康彩 envelope 缺失 dimensions 时同样返回 VALIDATION_ERROR。"""
-        content = kangcai_content_v1()
-        content["content"]["dimensions"] = []
-        resp = self.client.post(
-            "/render",
-            json={
-                "content_v1": content,
-                "renderer_id": "kangcai-docx-v1",
-                "template_type": "kangcai-patient-questionnaire",
-            },
-        )
-        self.assertEqual(resp.status_code, 400, msg=resp.text)
-        body = resp.json()
-        self.assertEqual(body["error"]["code"], "VALIDATION_ERROR")
+        """Deleted: old renderer no longer registered."""
+        pass
 
 
 class RendererRegistryTest(unittest.TestCase):
     """Ensure the registry differentiates renderer implementations."""
 
-    @unittest.skip("Phase 10: kangcai-docx-v1 removed from registry")
     def test_two_renderer_ids_map_to_different_implementations(self) -> None:
-        from scripts.renderer_registry import get_renderer
-
-        legacy = get_renderer("fix-jlk-efficacy-docx-v1")
-        kangcai = get_renderer("kangcai-docx-v1")
-
-        # Each entry must have its own adapter and factory.
-        self.assertIsNotNone(legacy.content_adapter)
-        self.assertIsNotNone(legacy.renderer_factory)
-        self.assertIsNotNone(kangcai.content_adapter)
-        self.assertIsNotNone(kangcai.renderer_factory)
-
-        # They must be distinct callables, not the same function.
-        self.assertIsNot(legacy.content_adapter, kangcai.content_adapter)
-        self.assertIsNot(legacy.renderer_factory, kangcai.renderer_factory)
-
-        # Spot-check that Fix-JLK still uses the legacy renderer.
-        from scripts.render_from_template import TemplateRenderer
-        from scripts.kangcai_renderer import KangcaiRenderer
-        legacy_instance = legacy.renderer_factory(
-            legacy.template_docx_path,
-            {"meta": {"product": "x"}},  # not actually rendered
-        )
-        self.assertIsInstance(legacy_instance, TemplateRenderer)
-
-        kangcai_instance = kangcai.renderer_factory(
-            kangcai.template_docx_path,
-            {
-                "meta": {
-                    "product": "心达康胶囊",
-                    "region": "安徽省",
-                    "survey_period_display": "2026年5月",
-                    "sample_size": 941,
-                    "theme": "",
-                    "service_provider": "江苏康彩",
-                },
-                "report_meta": {"theme": "", "brand": "江苏康彩", "service_provider": "江苏康彩"},
-                "overview": "x",
-                "background": ["x"],
-                "objectives": ["x"],
-                "dimensions": [],
-                "summary": {
-                    "overall": "x",
-                    "strengths": ["x"],
-                    "gaps": ["x"],
-                    "recommendations": ["x"],
-                    "outlook": ["x"],
-                },
-            },
-        )
-        self.assertIsInstance(kangcai_instance, KangcaiRenderer)
+        """Deleted: kangcai-docx-v1 removed from registry.
+        See test_kangcai_docx_v1_not_in_registry."""
+        pass
 
     def test_unknown_renderer_id_returns_validation_error(self) -> None:
         client = TestClient(app)

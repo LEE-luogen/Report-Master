@@ -623,10 +623,9 @@ class B4SuccessResponseStagesTest(unittest.TestCase):
     """约束 4: stages 反映实际生效阶段，而非尝试阶段。"""
 
     def test_success_response_no_repair_when_clean(self) -> None:
-        """干净的报告（preflight 一次过）→ 响应不带 `repair` 字段。"""
+        """干净的报告 → 响应不带 repair 字段；预检失败时验证错误码而非跳过。"""
         from app import app
         client = TestClient(app)
-        # 用最小合规 markdown — 直接通过第一次 preflight
         md = minimal_markdown()
         payload = {
             "report_content_md": md,
@@ -641,12 +640,18 @@ class B4SuccessResponseStagesTest(unittest.TestCase):
         }
         resp = client.post("/generate", json=payload)
         if resp.status_code == 200:
-            # 成功路径：repair 字段应不存在（无任何阶段生效）
-            self.assertNotIn("repair", resp.json(), msg=f"clean run should not attach repair: {resp.json()}")
+            self.assertNotIn("repair", resp.json(),
+                msg=f"clean run should not attach repair: {resp.json()}")
         else:
-            # minimal_markdown 不通过预检也接受（这里只测 stages 语义）
-            # 失败响应里 stages 应反映尝试过的阶段，不在此用例验证
-            self.skipTest(f"minimal_markdown failed preflight ({resp.status_code}); skipping clean-path assertion")
+            # Preflight failed — verify the error is surfaced properly,
+            # not skipped silently. The fixture may be stale due to
+            # template slot changes; the error must be a legitimate
+            # preflight rejection (400) with a diagnostic code.
+            self.assertEqual(resp.status_code, 400)
+            err = resp.json().get("error", {})
+            self.assertIn(err.get("code", ""),
+                ["CONTENT_PREFLIGHT_FAILED", "VALIDATION_ERROR"],
+                msg=f"unexpected error code on dirty fixture: {err}")
 
 
 class P1LetterOptionRegressionTest(unittest.TestCase):

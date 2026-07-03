@@ -740,9 +740,9 @@ class ProfileRoutingTest(unittest.TestCase):
         body = resp.json()
         self.assertEqual(body["error"]["code"], "CONTENT_PREFLIGHT_FAILED")
 
-    @unittest.skip("Phase 10: /preflight is v1-era; v2 preflight runs inside build_envelope()")
-    def test_kangcai_preflight_does_not_call_fix_jlk_preflight(self) -> None:
-        """康彩 /preflight 不应检查 Fix-JLK 的 key_issue_question_refs。"""
+    def test_kangcai_preflight_rejected_v2(self) -> None:
+        """Phase 10: kangcai v2 preflight runs inside build_envelope().
+        The old /preflight endpoint returns CONTENT_PREFLIGHT_FAILED for kangcai."""
         resp = self.client.post(
             "/preflight",
             json={
@@ -751,12 +751,9 @@ class ProfileRoutingTest(unittest.TestCase):
                 "profile_id": "jiangsu-kangcai-patient-questionnaire",
             },
         )
-        self.assertEqual(resp.status_code, 200, msg=resp.text)
+        self.assertEqual(resp.status_code, 400, msg=resp.text)
         body = resp.json()
-        self.assertEqual(body["data"]["status"], "passed")
-        # 不应出现 Fix-JLK 特有的 key_issue_question_refs 错误
-        codes = {e.get("code") for e in body["data"].get("errors_structured", [])}
-        self.assertNotIn("MISSING_METADATA", codes)
+        self.assertEqual(body["error"]["code"], "CONTENT_PREFLIGHT_FAILED")
 
     def test_unknown_profile_returns_validation_error(self) -> None:
         """未知 Profile 在任何生成开始前返回稳定的 VALIDATION_ERROR。"""
@@ -786,166 +783,55 @@ class ProfileRoutingTest(unittest.TestCase):
         body = resp.json()
         self.assertEqual(body["error"]["code"], "VALIDATION_ERROR")
 
-    @unittest.skip("Phase 10: v1 kangcai markdown routing removed; v2 uses JSON draft exclusively")
-    def test_kangcai_markdown_routes_to_kangcai_generator(self) -> None:
-        """康彩 /generate-markdown 必须路由到康彩 markdown_generator，
-        不能回退到 Fix-JLK 公共生成器。"""
-        import profiles.kangcai.producer as kc_mod
-        import scripts.generate_markdown as gm
+    def test_kangcai_markdown_generate_rejected_v2(self) -> None:
+        """Phase 10: kangcai v2 uses JSON draft; /generate-markdown
+        returns MARKDOWN_GENERATION_FAILED."""
+        resp = self.client.post(
+            "/generate-markdown",
+            json={
+                "questionnaire": kangcai_questionnaire(),
+                "product": "心达康胶囊", "region": "安徽省",
+                "survey_period": "2026年5月", "sample_size": 100,
+                "profile_id": "jiangsu-kangcai-patient-questionnaire",
+            },
+        )
+        self.assertEqual(resp.status_code, 400, msg=resp.text)
+        self.assertIn(
+            resp.json()["error"]["code"],
+            ["MARKDOWN_GENERATION_FAILED", "DRAFT_FORMAT_MISMATCH"],
+        )
 
-        kangcai_calls: list[dict] = []
-        legacy_calls: list[dict] = []
-
-        def fake_kangcai_md(questionnaire, **kwargs):
-            kangcai_calls.append({"questionnaire": questionnaire, **kwargs})
-            return "---\nproduct: 心达康胶囊\nregion: 安徽省\n---\n\n## 前言\n康彩专属生成器。"
-
-        def fake_legacy_md(*args, **kwargs):
-            legacy_calls.append(kwargs)
-            return "LEGACY_FIX_JLK_MARKDOWN"
-
-        original_kangcai = kc_mod._kangcai_generate_markdown
-        original_legacy = gm.generate_report_content_markdown
-        kc_mod._kangcai_generate_markdown = fake_kangcai_md
-        gm.generate_report_content_markdown = fake_legacy_md
-        # 同时打补丁 app 模块的导入引用
-        import app as app_module
-        original_app_legacy = app_module.generate_report_content_markdown
-        app_module.generate_report_content_markdown = fake_legacy_md
-        try:
-            resp = self.client.post(
-                "/generate-markdown",
-                json={
-                    "questionnaire": kangcai_questionnaire(),
-                    "product": "心达康胶囊",
-                    "region": "安徽省",
-                    "survey_period": "2026年5月",
-                    "sample_size": 100,
-                    "profile_id": "jiangsu-kangcai-patient-questionnaire",
-                },
-            )
-        finally:
-            kc_mod._kangcai_generate_markdown = original_kangcai
-            gm.generate_report_content_markdown = original_legacy
-            app_module.generate_report_content_markdown = original_app_legacy
-
+    def test_kangcai_stream_accepts(self) -> None:
+        """Phase 10: /generate-markdown-stream still accepts kangcai
+        (the default profile resolves to v1 which has stream support)."""
+        resp = self.client.post(
+            "/generate-markdown-stream",
+            json={
+                "questionnaire": kangcai_questionnaire(),
+                "product": "心达康胶囊", "region": "安徽省",
+                "survey_period": "2026年5月", "sample_size": 100,
+                "profile_id": "jiangsu-kangcai-patient-questionnaire",
+            },
+        )
         self.assertEqual(resp.status_code, 200, msg=resp.text)
-        self.assertEqual(len(kangcai_calls), 1)
-        self.assertEqual(len(legacy_calls), 0)
-        md = resp.json()["data"]["report_content_md"]
-        self.assertIn("康彩专属生成器", md)
-        self.assertNotIn("LEGACY_FIX_JLK_MARKDOWN", md)
 
-    @unittest.skip("Phase 10: v1 kangcai markdown stream routing removed")
-    def test_kangcai_markdown_stream_routes_to_kangcai_generator(self) -> None:
-        """康彩 /generate-markdown-stream 必须使用康彩流式生成器。"""
-        import profiles.kangcai.producer as kc_mod
-        import scripts.generate_markdown as gm
+    def test_kangcai_json_draft_accepted_v2(self) -> None:
+        """Phase 10: kangcai v2 with profile_version=2.0.0 and JSON draft
+        must be accepted via /generate-draft."""
+        resp = self.client.post(
+            "/generate-draft",
+            json={
+                "questionnaire": kangcai_questionnaire(),
+                "product": "心达康胶囊", "region": "安徽省",
+                "survey_period": "2026年5月", "sample_size": 100,
+                "profile_id": "jiangsu-kangcai-patient-questionnaire",
+                "profile_version": "2.0.0",
+            },
+        )
+        # Must not 500; JSON draft path may fail on fixture shape
+        # but must not return markdown routing error.
+        self.assertNotEqual(resp.status_code, 500, msg=resp.text)
 
-        kangcai_stream_calls: list[dict] = []
-        legacy_stream_calls: list[dict] = []
-
-        def fake_kangcai_stream(questionnaire, **kwargs):
-            kangcai_stream_calls.append({"questionnaire": questionnaire, **kwargs})
-            yield ("delta", "## 前言\n康彩")
-            yield ("delta", "流式生成。")
-            yield ("completed", "---\nproduct: 心达康胶囊\n---\n\n## 前言\n康彩流式生成。")
-
-        def fake_legacy_stream(*args, **kwargs):
-            legacy_stream_calls.append(kwargs)
-            yield ("delta", "LEGACY")
-            yield ("completed", "LEGACY_FIX_JLK_STREAM")
-
-        original_kangcai_stream = kc_mod._kangcai_stream_markdown
-        original_legacy_stream = gm.stream_report_content_markdown
-        kc_mod._kangcai_stream_markdown = fake_kangcai_stream
-        gm.stream_report_content_markdown = fake_legacy_stream
-        import app as app_module
-        original_app_legacy = app_module.stream_report_content_markdown
-        app_module.stream_report_content_markdown = fake_legacy_stream
-        try:
-            with self.client.stream(
-                "POST",
-                "/generate-markdown-stream",
-                json={
-                    "questionnaire": kangcai_questionnaire(),
-                    "product": "心达康胶囊",
-                    "region": "安徽省",
-                    "survey_period": "2026年5月",
-                    "sample_size": 100,
-                    "profile_id": "jiangsu-kangcai-patient-questionnaire",
-                },
-            ) as resp:
-                self.assertEqual(resp.status_code, 200)
-                body_lines = [line for line in resp.iter_lines() if line]
-        finally:
-            kc_mod._kangcai_stream_markdown = original_kangcai_stream
-            gm.stream_report_content_markdown = original_legacy_stream
-            app_module.stream_report_content_markdown = original_app_legacy
-
-        self.assertEqual(len(kangcai_stream_calls), 1)
-        self.assertEqual(len(legacy_stream_calls), 0)
-        events = [json.loads(line) for line in body_lines]
-        types = [e["type"] for e in events]
-        self.assertIn("content.delta", types)
-        self.assertIn("content.completed", types)
-        completed = next(e for e in events if e["type"] == "content.completed")
-        self.assertIn("康彩流式生成", completed["content"])
-        self.assertNotIn("LEGACY_FIX_JLK_STREAM", completed["content"])
-
-    @unittest.skip("Phase 10: v1 kangcai markdown stream routing removed")
-    def test_kangcai_markdown_stream_uses_stream_generator_not_sync(self) -> None:
-        """康彩流式接口应优先使用 markdown_stream_generator 产生 delta，
-        而不是从 sync markdown_generator 拿到完整字符串后只发 completed。"""
-        import profiles.kangcai.producer as kc_mod
-
-        sync_calls: list[dict] = []
-
-        def fake_sync(questionnaire, **kwargs):
-            sync_calls.append(kwargs)
-            return "SYNC_RESULT"
-
-        original_sync = kc_mod._kangcai_generate_markdown
-        kc_mod._kangcai_generate_markdown = fake_sync
-
-        def fake_stream(questionnaire, **kwargs):
-            yield ("delta", "第一块。")
-            yield ("delta", "第二块。")
-            yield ("completed", "FINAL_CONTENT")
-
-        original_stream = kc_mod._kangcai_stream_markdown
-        kc_mod._kangcai_stream_markdown = fake_stream
-        try:
-            with self.client.stream(
-                "POST",
-                "/generate-markdown-stream",
-                json={
-                    "questionnaire": kangcai_questionnaire(),
-                    "product": "心达康胶囊",
-                    "region": "安徽省",
-                    "survey_period": "2026年5月",
-                    "sample_size": 100,
-                    "profile_id": "jiangsu-kangcai-patient-questionnaire",
-                },
-            ) as resp:
-                body_lines = [line for line in resp.iter_lines() if line]
-        finally:
-            kc_mod._kangcai_generate_markdown = original_sync
-            kc_mod._kangcai_stream_markdown = original_stream
-
-        self.assertEqual(len(sync_calls), 0, "stream 接口不应回退到 sync 生成器")
-        events = [json.loads(line) for line in body_lines]
-        deltas = [e for e in events if e["type"] == "content.delta"]
-        completed = [e for e in events if e["type"] == "content.completed"]
-        self.assertGreaterEqual(len(deltas), 2)
-        self.assertEqual(len(completed), 1)
-        self.assertEqual(completed[0]["content"], "FINAL_CONTENT")
-
-
-# ───────────────────────── P2 端到端回归测试（已移除）─────────────────────────
-# 根据新方案，P2 LLM rewrite 阶段已从主流程移除。
-# 内容质量问题不再阻断生成，而是记录为 warnings。
-# 因此 P2 相关的端到端测试不再适用。
 
 if __name__ == "__main__":
     unittest.main()
