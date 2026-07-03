@@ -1,0 +1,56 @@
+{
+  "profile_id": "fix-jlk-patient-questionnaire",
+  "profile_version": "2.0.0",
+  "display_name": "Fix-JLK 患者问卷报告 v2",
+  "content_schema": "fix-jlk-content-v2",
+  "status": "published",
+  "renderer_id": "fix-jlk-efficacy-docx-v2",
+  "required_inputs": [
+    {
+      "name": "product_id",
+      "description": "报告品种",
+      "required": true,
+      "data_type": "string"
+    },
+    {
+      "name": "theme_id",
+      "description": "报告主题",
+      "required": true,
+      "data_type": "string"
+    },
+    {
+      "name": "region",
+      "description": "调研地区",
+      "required": true,
+      "data_type": "string"
+    },
+    {
+      "name": "survey_period",
+      "description": "调研时间",
+      "required": true,
+      "data_type": "string"
+    },
+    {
+      "name": "data_source_id",
+      "description": "问卷数据源",
+      "required": true,
+      "data_type": "string"
+    },
+    {
+      "name": "key_issue_question_refs",
+      "description": "重点问题题号（2 个）",
+      "required": true,
+      "data_type": "array",
+      "minItems": 2,
+      "maxItems": 2
+    },
+    {
+      "name": "valid_count",
+      "label": "有效样本数",
+      "description": "请输入本次调研最终纳入分析的有效样本数量",
+      "required": true,
+      "data_type": "integer",
+      "minimum": 1
+    }
+  ]
+}

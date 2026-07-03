@@ -2,9 +2,10 @@
   "profiles": {
     "fix-jlk-patient-questionnaire": {
       "versions": {
-        "1.0.0": "profiles/fix-jlk-patient-questionnaire/v1"
+        "1.0.0": "profiles/fix-jlk-patient-questionnaire/v1",
+        "2.0.0": "profiles/fix-jlk-patient-questionnaire/v2"
       },
-      "default_version": "1.0.0"
+      "default_version": "2.0.0"
     },
     "jiangsu-kangcai-patient-questionnaire": {
       "versions": {

@@ -1,0 +1,546 @@
+{
+  "$defs": {
+    "AnalysisItem": {
+      "properties": {
+        "analysis": {
+          "maxLength": 300,
+          "minLength": 250,
+          "type": "string"
+        },
+        "chart": {
+          "properties": {
+            "chart_ref": {
+              "type": "string"
+            },
+            "chart_style_profile": {
+              "type": "string"
+            },
+            "chart_type": {
+              "enum": [
+                "pie",
+                "bar",
+                "bar3d"
+              ],
+              "type": "string"
+            }
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "question": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "question_ref": {
+          "pattern": "^q\\d{2,}$",
+          "type": "string"
+        },
+        "subtitle": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "table": {
+          "properties": {
+            "columns": {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 3,
+              "type": "array"
+            },
+            "rows": {
+              "items": {
+                "minItems": 3,
+                "type": "array"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "columns",
+            "rows"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "question_ref",
+        "subtitle",
+        "question",
+        "table",
+        "analysis"
+      ],
+      "type": "object"
+    },
+    "QualityIssue": {
+      "properties": {
+        "actual": {
+          "type": [
+            "string",
+            "number",
+            "null"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "expected": {
+          "type": [
+            "string",
+            "number",
+            "null"
+          ]
+        },
+        "fix_hint": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "question_ref": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "subtitle": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://baogaodashi/schemas/fix-jlk/content-envelope.v2.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "What fix-jlk-runtime emits from content.py. v2 deletes the top-level disclaimer; templates no longer render a disclaimer page (commit e943398). This schema is the wire contract between content-service and template-service.",
+  "properties": {
+    "attachments": {
+      "properties": {
+        "attachment1_name": {
+          "type": "string"
+        },
+        "attachment2_name": {
+          "type": "string"
+        },
+        "questions": {
+          "items": {
+            "properties": {
+              "number": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "options": {
+                "items": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "count": {
+                      "type": [
+                        "string",
+                        "number"
+                      ]
+                    },
+                    "pct": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "text",
+                    "count",
+                    "pct"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "question": {
+                "type": "string"
+              },
+              "question_ref": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "question_ref",
+              "number",
+              "question",
+              "options"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "contract_version": {
+      "const": "fix-jlk-content-v2"
+    },
+    "meta": {
+      "properties": {
+        "product": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "question_count": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "region": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "report_date": {
+          "type": "string"
+        },
+        "report_title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "sample_size": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "service_unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "survey_period": {
+          "type": "string"
+        },
+        "survey_period_display": {
+          "type": "string"
+        },
+        "theme": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "valid_count": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "report_title",
+        "product",
+        "region",
+        "survey_period",
+        "survey_period_display",
+        "sample_size"
+      ],
+      "type": "object"
+    },
+    "profile_id": {
+      "const": "fix-jlk-patient-questionnaire"
+    },
+    "profile_version": {
+      "const": "2.0.0"
+    },
+    "quality": {
+      "properties": {
+        "checks": {
+          "items": {
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "passed",
+                  "failed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "status"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "errors": {
+          "items": {
+            "$ref": "#/$defs/QualityIssue"
+          },
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "review_required"
+          ],
+          "type": "string"
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/$defs/QualityIssue"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "status",
+        "errors",
+        "warnings"
+      ],
+      "type": "object"
+    },
+    "renderer_id": {
+      "const": "fix-jlk-efficacy-docx-v2"
+    },
+    "runtime_version": {
+      "const": "2.0.0"
+    },
+    "sections": {
+      "properties": {
+        "preface": {
+          "properties": {
+            "content": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        },
+        "project_background": {
+          "properties": {
+            "content": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        },
+        "result_analysis": {
+          "properties": {
+            "dimensions": {
+              "items": {
+                "properties": {
+                  "intro": {
+                    "type": "string"
+                  },
+                  "items": {
+                    "items": {
+                      "$ref": "#/$defs/AnalysisItem"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "section_number": {
+                    "pattern": "^4\\.[0-9]+$",
+                    "type": "string"
+                  },
+                  "title": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "section_number",
+                  "title",
+                  "intro",
+                  "items"
+                ],
+                "type": "object"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "intro": {
+              "type": "string"
+            },
+            "overview_charts": {
+              "items": {
+                "properties": {
+                  "categories": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "chart_ref": {
+                    "type": "string"
+                  },
+                  "chart_type": {
+                    "enum": [
+                      "pie",
+                      "bar"
+                    ],
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "values": {
+                    "items": {
+                      "type": "number"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "chart_ref",
+                  "title",
+                  "chart_type",
+                  "categories",
+                  "values"
+                ],
+                "type": "object"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "required": [
+            "intro",
+            "overview_charts",
+            "dimensions"
+          ],
+          "type": "object"
+        },
+        "summary": {
+          "properties": {
+            "key_issue_analysis": {
+              "items": {
+                "maxLength": 350,
+                "minLength": 250,
+                "type": "string"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "key_issue_items": {
+              "items": {
+                "properties": {
+                  "categories": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "chart_title": {
+                    "type": "string"
+                  },
+                  "chart_type": {
+                    "enum": [
+                      "pie"
+                    ],
+                    "type": "string"
+                  },
+                  "heading": {
+                    "type": "string"
+                  },
+                  "question_ref": {
+                    "type": "string"
+                  },
+                  "values": {
+                    "items": {
+                      "type": "number"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "question_ref",
+                  "heading",
+                  "chart_title",
+                  "categories",
+                  "values"
+                ],
+                "type": "object"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "overall_analysis": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 5,
+              "minItems": 3,
+              "type": "array"
+            },
+            "recommendations": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "minItems": 3,
+              "type": "array"
+            }
+          },
+          "required": [
+            "key_issue_analysis",
+            "overall_analysis",
+            "recommendations"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "preface",
+        "project_background",
+        "result_analysis",
+        "summary"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "contract_version",
+    "profile_id",
+    "profile_version",
+    "renderer_id",
+    "runtime_version",
+    "meta",
+    "sections",
+    "quality"
+  ],
+  "title": "Fix-JLK runtime envelope output contract v2",
+  "type": "object"
+}

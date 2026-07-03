@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://baogaodashi/schemas/fix-jlk/content-input.v2.json",
+  "title": "Fix-JLK AI draft input contract v2",
+  "description": "What the AI is expected to produce. v2 removes the disclaimer field (deleted in commit e943398). The contract is the wire between the AI model and the runtime.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "report_content_md"
+  ],
+  "properties": {
+    "contract_version": {
+      "const": "fix-jlk-content-input-v2"
+    },
+    "report_content_md": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Full markdown draft authored by the AI. Must follow the 报告大师 markdown contract; preflight enforces section structure."
+    },
+    "front_matter": {
+      "type": "object",
+      "description": "Optional front matter carried alongside the markdown. May include key_issue_question_refs (front-matter field is exempt from the internal-ref guard, since it never reaches the Word document).",
+      "properties": {
+        "theme": { "type": "string" },
+        "key_issue_question_refs": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^q\\d{2,}$" },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    }
+  }
+}

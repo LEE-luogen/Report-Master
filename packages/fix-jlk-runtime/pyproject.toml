@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fix-jlk-runtime"
+version = "2.0.0"
+description = "Fix-JLK shared runtime for the 报告大师 platform. SSOT for questionnaire parsing, content preflight, internal-ref guard, payload build, and v2 envelope. v2 removes the disclaimer payload (commit e943398), enforces no-internal-refs in body text (commit 8d58a4d) and normalises dimension labels (commit 26dc582)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary" }
+authors = [{ name = "报告大师 Team" }]
+dependencies = [
+    "jsonschema>=4.20",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.4"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"fix_jlk_runtime" = [
+    "data/*.json",
+    "schemas/*.json",
+]
