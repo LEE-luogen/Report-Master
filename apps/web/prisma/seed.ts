@@ -340,7 +340,7 @@ async function seedDefaultTemplate() {
 
   const v2TemplatePath = resolve(
     __dirname,
-    "../../../template-service/templates/efficacy-v2/template.docx",
+    "../../template-service/templates/efficacy-v2/template.docx",
   );
   // Defensive: refuse to seed v2 if the docx is missing. The seed
   // would otherwise publish a TemplateVersion pointing at a file the
