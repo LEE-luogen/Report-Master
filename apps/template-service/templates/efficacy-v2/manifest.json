@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "template_id": "efficacy-v2",
+  "template_type": "patient-questionnaire-report",
+  "template_file": "template.docx",
+  "renderer": "scripts.fix_jlk_v2_renderer:FixJLKV2Renderer",
+  "description": "Fix-JLK 患者问卷报告 v2 模板；薄适配器，content 装配与最终校验由 fix-jlk-runtime 完成。v2 删除了 disclaimer（commit e943398），阻止 q\\d+ 与'第N段'进入正文（commit 8d58a4d），规范了维度名（commit 26dc582）。",
+  "profile_id": "fix-jlk-patient-questionnaire",
+  "profile_version_range": ">=2.0.0,<3.0.0",
+  "renderer_id": "fix-jlk-efficacy-docx-v2",
+  "content_schema": "fix-jlk-content-v2",
+  "runtime": {
+    "package": "fix-jlk-runtime",
+    "min_version": "2.0.0"
+  },
+  "template_sha256": "19fc29597acfcef43432b003c2d6980fb2b0d40d170444d07b85890df6a5f129",
+  "template_origin": "copy of apps/template-service/templates/efficacy-report-template.docx (v1); v2 evolution is template-asset-independent because the disclaimer is payload-driven",
+  "synced_from": null,
+  "payload_template_types": [
+    "用药体验与疗效反馈",
+    "依从性与用药习惯"
+  ],
+  "required_payload_paths": [
+    "meta.product",
+    "meta.region",
+    "meta.survey_period",
+    "meta.survey_period_display",
+    "meta.sample_size",
+    "preface",
+    "project_background",
+    "result_analysis.intro",
+    "result_analysis.overview_charts",
+    "result_analysis.dimensions",
+    "summary.key_issue_items",
+    "summary.key_issue_analysis",
+    "summary.overall_analysis",
+    "summary.recommendations",
+    "attachments.attachment1_name",
+    "attachments.attachment1_questions",
+    "attachments.attachment2_name"
+  ],
+  "payload_path_types": {
+    "preface": "list",
+    "project_background": "list",
+    "result_analysis.intro": "list",
+    "result_analysis.overview_charts": "list",
+    "result_analysis.dimensions": "list",
+    "summary.overall_analysis": "list",
+    "summary.recommendations": "list",
+    "summary.key_issue_items": "list",
+    "summary.key_issue_analysis": "list"
+  },
+  "forbidden_payload_paths": [
+    "disclaimer",
+    "disclaimer.items",
+    "disclaimer_unit",
+    "disclaimer_text"
+  ],
+  "renderer_contract": {
+    "accepts_content_schema": "fix-jlk-content-v2",
+    "rejects_content_schema": ["fix-jlk-content-v1"],
+    "rejects_renderer_id": ["fix-jlk-efficacy-docx-v1"],
+    "strips_v1_disclaimer": true,
+    "runs_runtime_final_validator": true
+  }
+}

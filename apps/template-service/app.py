@@ -28,6 +28,11 @@ from scripts.renderer_registry import (  # noqa: E402
 from scripts.template_contract import ContractError, load_manifest  # noqa: E402
 from scripts.template_preflight import TemplatePreflightError, preflight_template  # noqa: E402
 
+# Register built-in renderers. Imports have the side effect of calling
+# register_renderer() at module load time.
+import scripts.kangcai_v2_renderer  # noqa: E402, F401 — register kangcai v2
+import scripts.fix_jlk_v2_renderer  # noqa: E402, F401 — register fix-jlk v2
+
 
 class ErrorCode:
     VALIDATION_ERROR = "VALIDATION_ERROR"
