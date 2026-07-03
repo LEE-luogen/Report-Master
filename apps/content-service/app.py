@@ -59,7 +59,8 @@ from scripts.llm_client import (  # noqa: E402
 from scripts.error_codes import RepairFailureCode  # noqa: E402
 from scripts.error_codes import ErrorCode as ErrorCodeClass, ErrorSeverity, get_error_severity  # noqa: E402
 from scripts.profile_registry import get_producer, get_preflight, get_profile, list_profiles  # noqa: E402
-import profiles.fix_jlk.producer  # noqa: E402 — triggers profile registration
+import profiles.fix_jlk.producer  # noqa: E402 — triggers v1 profile registration
+import profiles.fix_jlk.producer_v2  # noqa: E402 — register v2 (set_default=False; v1 keeps default)
 import profiles.kangcai.producer_v2  # noqa: E402 — register kangcai v2 (default)
 from profiles.kangcai.producer_v2 import DraftGenerationError  # noqa: E402
 

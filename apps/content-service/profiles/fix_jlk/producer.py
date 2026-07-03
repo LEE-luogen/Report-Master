@@ -54,7 +54,7 @@ def fix_jlk_preflight(
     )
 
 
-# Register the Fix-JLK profile
+# Register the Fix-JLK profile (v1, retained for history).
 register_profile(
     ProfileEntry(
         profile_id="fix-jlk-patient-questionnaire",
@@ -62,5 +62,6 @@ register_profile(
         producer=generate_fix_jlk_content,
         content_schema="fix-jlk-content-v1",
         preflight=fix_jlk_preflight,
+        profile_version="1.0.0",
     )
 )
