@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { PrismaClient } from "@prisma/client";
-import { mkdir, copyFile, access, readFile } from "fs/promises";
+import { mkdir, copyFile, access, readFile, stat } from "fs/promises";
 import { join, resolve } from "path";
 
 const prisma = new PrismaClient();
@@ -14,6 +14,7 @@ const DEFAULT_TEMPLATE_SOURCE = resolve(
 );
 const DEFAULT_TEMPLATE_ID = "tpl-efficacy-default";
 const DEFAULT_TEMPLATE_VERSION_ID = "tplver-efficacy-default-v1";
+const DEFAULT_TEMPLATE_VERSION_ID_V2 = "tplver-efficacy-default-v2";
 
 const KANGCAI_TEMPLATE_SOURCE = resolve(
   __dirname,
@@ -326,6 +327,126 @@ async function seedDefaultTemplate() {
   await prisma.template.update({
     where: { id: DEFAULT_TEMPLATE_ID },
     data: { currentVersionId: DEFAULT_TEMPLATE_VERSION_ID },
+  });
+
+  // ---------------------------------------------------------------------
+  // v2 TemplateVersion: same template, breaking change to the contract
+  // (disclaimer removed, q\d+ / 第N段 guards enforced, dimension labels
+  // normalised). v2 lives as a sibling version of v1; v1 history is
+  // preserved. The default registry in apps/web/report-contracts/
+  // registry/profiles.json now points default_version to 2.0.0, so
+  // new tasks will route to v2.
+  // ---------------------------------------------------------------------
+
+  const v2TemplatePath = resolve(
+    __dirname,
+    "../../../template-service/templates/efficacy-v2/template.docx",
+  );
+  // Defensive: refuse to seed v2 if the docx is missing. The seed
+  // would otherwise publish a TemplateVersion pointing at a file the
+  // platform cannot render. AGENTS.md §3.2.7 forbids silent
+  // skip-and-warn here.
+  const v2Stat = await stat(v2TemplatePath).catch(() => null);
+  if (!v2Stat || !v2Stat.isFile()) {
+    throw new Error(
+      `v2 template asset missing: ${v2TemplatePath}. ` +
+        `Refusing to seed TemplateVersion ${DEFAULT_TEMPLATE_VERSION_ID_V2} ` +
+        `without a real docx; the platform would never be able to render it.`,
+    );
+  }
+
+  // Capability for v2 — key_issue_items stays at exactly 2 (per v1
+  // contract; v2 doesn't relax it).
+  const v2Capability = {
+    template_id: "efficacy-v2",
+    template_version: "2.0.0",
+    accepts: {
+      profile_id: "fix-jlk-patient-questionnaire",
+      profile_version_range: ">=2.0.0,<3.0.0",
+      content_schema: "fix-jlk-content-v2",
+    },
+    renderer_id: "fix-jlk-efficacy-docx-v2",
+    required_fields: [
+      "preface", "project_background", "result_analysis",
+      "result_analysis.overview_charts", "result_analysis.dimensions",
+      "summary.key_issue_items", "summary.key_issue_analysis",
+      "summary.overall_analysis", "summary.recommendations",
+    ],
+    required_content_paths: [
+      "/meta/report_title", "/meta/product", "/meta/region",
+      "/sections/preface/content", "/sections/project_background/content",
+      "/sections/result_analysis/intro", "/sections/result_analysis/dimensions",
+      "/sections/summary/key_issue_items",
+    ],
+    input_requirements: [
+      {
+        key: "key_issue_question_refs",
+        type: "question_refs",
+        required: true,
+        min_items: 2,
+        max_items: 2,
+      },
+    ],
+    supported_chart_types: ["pie", "bar"],
+    required_template_parts: [
+      "cover_textboxes", "prototype_library", "dimension_repeat_anchor",
+    ],
+    description: "Fix-JLK 患者问卷报告 v2 模板；v2 删除 disclaimer，强制 q\\d+ / 第N段 守卫，规范维度名称。",
+  };
+
+  await prisma.templateVersion.upsert({
+    where: { id: DEFAULT_TEMPLATE_VERSION_ID_V2 },
+    update: {
+      fileUrl: `file://${v2TemplatePath}`,
+      manifest: {
+        template_id: "efficacy-v2",
+        template_type: "patient-questionnaire-report",
+        source: "builtin",
+        synced_from: null,
+      } as never,
+      placeholderSchema: {
+        contract_version: "template-placeholder-v1",
+        template_type: "patient-questionnaire-report",
+        placeholders: [],
+      } as never,
+      profileId: "fix-jlk-patient-questionnaire",
+      profileVersion: "2.0.0",
+      contentSchema: "fix-jlk-content-v2",
+      rendererId: "fix-jlk-efficacy-docx-v2",
+      capability: v2Capability as never,
+    },
+    create: {
+      id: DEFAULT_TEMPLATE_VERSION_ID_V2,
+      templateId: DEFAULT_TEMPLATE_ID,
+      version: 2,
+      fileUrl: `file://${v2TemplatePath}`,
+      status: "published",
+      preflightStatus: "passed",
+      publishedAt: new Date(),
+      manifest: {
+        template_id: "efficacy-v2",
+        template_type: "patient-questionnaire-report",
+        source: "builtin",
+        synced_from: null,
+      } as never,
+      placeholderSchema: {
+        contract_version: "template-placeholder-v1",
+        template_type: "patient-questionnaire-report",
+        placeholders: [],
+      } as never,
+      profileId: "fix-jlk-patient-questionnaire",
+      profileVersion: "2.0.0",
+      contentSchema: "fix-jlk-content-v2",
+      rendererId: "fix-jlk-efficacy-docx-v2",
+      capability: v2Capability as never,
+    },
+  });
+
+  // v2 is the new default per apps/web/report-contracts/registry/
+  // profiles.json. v1 history is preserved.
+  await prisma.template.update({
+    where: { id: DEFAULT_TEMPLATE_ID },
+    data: { currentVersionId: DEFAULT_TEMPLATE_VERSION_ID_V2 },
   });
 
   // 写入 Placeholder 行（idempotent via upsert-like delete-then-create）

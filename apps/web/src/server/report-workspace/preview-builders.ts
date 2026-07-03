@@ -376,10 +376,15 @@ const fixJlkBuilder: PreviewBuilder = {
 const BY_PROFILE_VERSION: Record<string, PreviewBuilder> = {
   "jiangsu-kangcai-patient-questionnaire@2.0.0": kangcaiV2Builder,
   "fix-jlk-patient-questionnaire@1.0.0": fixJlkBuilder,
+  // v2 envelope uses the same `root.sections` shape as v1, so the
+  // existing builder can render v2 previews. v2 contract is enforced
+  // upstream by fix-jlk-runtime (no disclaimer field, q\d+ guard).
+  "fix-jlk-patient-questionnaire@2.0.0": fixJlkBuilder,
 };
 const BY_CONTENT_SCHEMA: Record<string, PreviewBuilder> = {
   "jiangsu-kangcai-content-v2": kangcaiV2Builder,
   "fix-jlk-content-v1": fixJlkBuilder,
+  "fix-jlk-content-v2": fixJlkBuilder,
 };
 const BY_PROFILE: Record<string, PreviewBuilder> = {
   "jiangsu-kangcai-patient-questionnaire": kangcaiV2Builder,
