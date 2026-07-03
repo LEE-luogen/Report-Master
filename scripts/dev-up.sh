@@ -14,6 +14,8 @@ show_identity
 
 info "同步本地 jskc-runtime"
 "$PROJECT_ROOT/.venv/bin/pip" install --no-build-isolation --no-deps -e "$PROJECT_ROOT/packages/jskc-runtime" >/dev/null
+info "同步本地 fix-jlk-runtime"
+"$PROJECT_ROOT/.venv/bin/pip" install --no-build-isolation --no-deps -e "$PROJECT_ROOT/packages/fix-jlk-runtime" >/dev/null
 verify_runtime_import
 
 if test "${1:-}" = "--check"; then
